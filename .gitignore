@@ -1,0 +1,17 @@
+# Virtual environments & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# User-specific runtime config & local shortcuts
+config.json
+*.lnk
+*.log
+
+# IDE / OS artifacts
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

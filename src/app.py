@@ -1,0 +1,776 @@
+"""Main frameless Catppuccin Macchiato floating window with 3 switchable UI modes, tray, and persistence."""
+
+from __future__ import annotations
+
+import ctypes
+import ctypes.wintypes as wt
+import json
+from pathlib import Path
+
+from PySide6.QtCore import QPoint, QRectF, Qt, QTimer
+from PySide6.QtGui import (
+    QAction,
+    QBrush,
+    QCursor,
+    QIcon,
+    QKeySequence,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+    QShortcut,
+)
+from PySide6.QtWidgets import (
+    QApplication,
+    QHBoxLayout,
+    QLabel,
+    QMenu,
+    QPushButton,
+    QSlider,
+    QStackedWidget,
+    QSystemTrayIcon,
+    QVBoxLayout,
+    QWidget,
+    QWidgetAction,
+)
+
+from . import theme as T
+from .mode_dock import DockModeWidget
+from .mode_drawer import DrawerModeWidget
+from .mode_orbital import OrbitalModeWidget
+from .telemetry import TelemetrySnapshot, TelemetryWorker
+from .widgets import HybridThreadGridWidget
+from .win_native import apply_win11_native_frame, set_click_through, set_window_topmost
+
+MODES = ("dock", "orbital", "drawer")
+MODE_LABELS = {
+    "dock": "A 侧栏",
+    "orbital": "B 太空站",
+    "drawer": "C 状态条",
+}
+MODE_SHORT_LABELS = {
+    "dock": "A",
+    "orbital": "B",
+    "drawer": "C",
+}
+
+CONFIG_PATH = Path(__file__).resolve().parent.parent / "config.json"
+ICON_PATH = Path(__file__).resolve().parent.parent / "assets" / "perflite_cat.ico"
+
+
+def create_cat_tray_icon() -> QIcon:
+    """Load the custom high-DPI Catppuccin space-kitty icon (with painted fallback)."""
+    if ICON_PATH.exists():
+        icon = QIcon(str(ICON_PATH))
+        if not icon.isNull():
+            return icon
+    size = 64
+    pm = QPixmap(size, size)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+    # Rounded Base badge
+    p.setBrush(T.qcolor(T.BASE))
+    p.setPen(QPen(T.qcolor(T.MAUVE), 3.5))
+    p.drawRoundedRect(QRectF(4, 4, size - 8, size - 8), 14, 14)
+
+    # Cat ears & head silhouette in Sakura Pink
+    cat = QPainterPath()
+    cat.moveTo(16, 44)
+    cat.lineTo(16, 20)
+    cat.lineTo(26, 28)
+    cat.lineTo(38, 28)
+    cat.lineTo(48, 20)
+    cat.lineTo(48, 44)
+    cat.quadTo(32, 52, 16, 44)
+    cat.closeSubpath()
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(T.qcolor(T.PINK))
+    p.drawPath(cat)
+
+    # Eyes in Base
+    p.setBrush(T.qcolor(T.CRUST))
+    p.drawEllipse(QRectF(23, 34, 5, 5))
+    p.drawEllipse(QRectF(36, 34, 5, 5))
+    p.end()
+    return QIcon(pm)
+
+
+class PerfMonitorWindow(QWidget):
+    """Frameless translucent Catppuccin floating performance monitor with 3 switchable UI modes."""
+
+    def __init__(self, initial_mode: str | None = None) -> None:
+        super().__init__()
+        self._cfg = self._load_config()
+        self._mode: str = initial_mode if initial_mode in MODES else self._cfg.get("mode", "dock")
+        self._alpha: float = float(self._cfg.get("alpha", 0.92))
+        self._topmost: bool = bool(self._cfg.get("topmost", True))
+        self._interval_ms: int = int(self._cfg.get("interval_ms", 1000))
+        self._click_through: bool = False
+        self._paused: bool = False
+        self._sort_by: str = str(self._cfg.get("sort_by", "cpu"))
+        self._is_moving: bool = False
+        self._last_snap: TelemetrySnapshot | None = None
+        self._save_timer = QTimer(self)
+        self._save_timer.setSingleShot(True)
+        self._save_timer.setInterval(400)
+        self._save_timer.timeout.connect(self._save_config)
+
+        self.setWindowTitle("PerfLite · Catppuccin Macchiato")
+        self.setWindowIcon(create_cat_tray_icon())
+        flags = Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool
+        if self._topmost:
+            flags |= Qt.WindowType.WindowStaysOnTopHint
+        self.setWindowFlags(flags)
+        # IMPORTANT: Do NOT set Qt.WA_TranslucentBackground on Windows 11!
+        # WA_TranslucentBackground forces legacy CPU UpdateLayeredWindow which stutters at ~15fps on 144Hz Win11.
+        # Instead we use a native GPU hardware window + Win11 DWM rounded corners/border + GPU windowOpacity.
+        self._apply_opacity()
+
+        self._build_ui()
+        self._setup_shortcuts()
+        self._setup_tray()
+
+        # Apply saved sub-states
+        self._dock_view.set_mini_mode(bool(self._cfg.get("dock_mini", False)))
+        self._drawer_view.set_drawer_open(bool(self._cfg.get("drawer_open", True)))
+        self._sync_sort(self._sort_by)
+
+        # Activate mode & position
+        self.set_mode(self._mode, anchor_preserve=False)
+        self._restore_position()
+
+        # Start real-time hardware worker
+        self._worker = TelemetryWorker(interval_ms=self._interval_ms, parent=self)
+        self._worker.snapshot_ready.connect(self._on_snapshot)
+        self._worker.start()
+
+    # ------------------------------------------------------------------
+    # Config Persistence
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _load_config() -> dict:
+        if CONFIG_PATH.exists():
+            try:
+                return json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+            except Exception:
+                return {}
+        return {}
+
+    def _save_config(self) -> None:
+        data = {
+            "mode": self._mode,
+            "alpha": round(self._alpha, 2),
+            "topmost": self._topmost,
+            "interval_ms": self._interval_ms,
+            "sort_by": self._sort_by,
+            "dock_mini": self._dock_view.is_mini(),
+            "drawer_open": self._drawer_view.is_drawer_open(),
+            "x": self.x(),
+            "y": self.y(),
+        }
+        try:
+            CONFIG_PATH.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+        except Exception:
+            pass
+
+    def _restore_position(self) -> None:
+        screen = QApplication.primaryScreen()
+        if not screen:
+            return
+        geo = screen.availableGeometry()
+        if "x" in self._cfg and "y" in self._cfg:
+            x = int(self._cfg["x"])
+            y = int(self._cfg["y"])
+            x = max(geo.left(), min(geo.right() - self.width(), x))
+            y = max(geo.top(), min(geo.bottom() - self.height(), y))
+            self.move(x, y)
+        else:
+            # Default: cleanly docked to right edge of desktop
+            x = geo.right() - self.width() - 18
+            y = geo.top() + 28
+            self.move(max(geo.left(), x), max(geo.top(), y))
+
+    # ------------------------------------------------------------------
+    # UI Layout & Top Mode Switcher Chrome
+    # ------------------------------------------------------------------
+    def _build_ui(self) -> None:
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(2, 2, 2, 2)
+        outer.setSpacing(0)
+
+        # --- Draggable Top Titlebar with Mode Switcher ---
+        self._titlebar = QWidget()
+        self._titlebar.setFixedHeight(34)
+        self._titlebar.setCursor(Qt.CursorShape.OpenHandCursor)
+        tl = QHBoxLayout(self._titlebar)
+        tl.setContentsMargins(12, 5, 10, 3)
+        tl.setSpacing(6)
+
+        self._cat_badge = QLabel("(=^･ω･^=)")
+        self._cat_badge.setStyleSheet(f"color:{T.PINK}; font-weight:700; font-size:12px;")
+        self._title_lbl = QLabel("PerfLite")
+        self._title_lbl.setStyleSheet(f"color:{T.TEXT}; font-weight:700; font-size:12px;")
+        self._bat_badge = QLabel("⚡100%")
+        self._bat_badge.setStyleSheet(
+            f"color:{T.GREEN}; background:{T.rgba_str(T.GREEN, 0.14)}; "
+            f"border:1px solid {T.rgba_str(T.GREEN, 0.35)}; border-radius:8px; "
+            f"padding:1px 6px; font-size:11px;"
+        )
+        tl.addWidget(self._cat_badge)
+        tl.addWidget(self._title_lbl)
+        tl.addWidget(self._bat_badge)
+        tl.addStretch(1)
+
+        # One-click Cycle Switcher Button + Direct A/B/C Pills
+        self._cycle_btn = QPushButton("⇄")
+        self._cycle_btn.setToolTip("一键循环切换 UI 模式 (Ctrl+Tab)")
+        self._cycle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._cycle_btn.setFixedSize(26, 22)
+        self._cycle_btn.setStyleSheet(
+            f"QPushButton {{ background:{T.rgba_str(T.MAUVE, 0.22)}; color:{T.MAUVE}; "
+            f"border:1px solid {T.rgba_str(T.MAUVE, 0.55)}; border-radius:5px; font-weight:700; font-size:12px; }}"
+            f"QPushButton:hover {{ background:{T.MAUVE}; color:{T.CRUST}; }}"
+        )
+        self._cycle_btn.clicked.connect(self.cycle_mode)
+        tl.addWidget(self._cycle_btn)
+
+        self._mode_btns: dict[str, QPushButton] = {}
+        for m in MODES:
+            b = QPushButton(MODE_LABELS[m])
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setFixedHeight(22)
+            b.clicked.connect(lambda _=False, mode=m: self.set_mode(mode))
+            self._mode_btns[m] = b
+            tl.addWidget(b)
+
+        # Mode A Mini-Strip quick toggle
+        self._dock_mini_btn = QPushButton("微条")
+        self._dock_mini_btn.setToolTip("折叠/展开侧栏微条 (快捷键 M)")
+        self._dock_mini_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._dock_mini_btn.setFixedHeight(22)
+        self._dock_mini_btn.setStyleSheet(
+            f"QPushButton {{ background:{T.rgba_str(T.SURFACE0, 0.78)}; color:{T.PINK}; "
+            f"border:1px solid {T.rgba_str(T.PINK, 0.4)}; border-radius:5px; padding:0 7px; font-size:11px; }}"
+            f"QPushButton:hover {{ background:{T.SURFACE1}; }}"
+        )
+        self._dock_mini_btn.clicked.connect(self._toggle_dock_mini)
+        tl.addWidget(self._dock_mini_btn)
+
+        # Pin / Settings / Minimize to Tray / Close
+        self._pin_btn = self._make_icon_btn("📌", "置顶开关 (快捷键 T)", self._toggle_topmost)
+        self._cfg_btn = self._make_icon_btn("⚙", "透明度、采样与穿透设置", self._open_settings_menu)
+        self._hide_btn = self._make_icon_btn("—", "隐藏到系统托盘 (Esc)", self.hide)
+        self._close_btn = self._make_icon_btn("×", "退出程序", self._quit_app, danger=True)
+        for btn in (self._pin_btn, self._cfg_btn, self._hide_btn, self._close_btn):
+            tl.addWidget(btn)
+
+        outer.addWidget(self._titlebar)
+
+        # --- Stacked 3 UI Modes ---
+        self._stack = QStackedWidget()
+        self._dock_view = DockModeWidget()
+        self._orbital_view = OrbitalModeWidget()
+        self._drawer_view = DrawerModeWidget()
+
+        self._dock_view.layout_size_changed.connect(self._fit_window_size)
+        self._drawer_view.layout_size_changed.connect(self._fit_window_size)
+        self._dock_view.sort_changed.connect(self._sync_sort)
+        self._orbital_view.sort_changed.connect(self._sync_sort)
+        self._drawer_view.sort_changed.connect(self._sync_sort)
+
+        self._stack.addWidget(self._dock_view)     # 0: dock
+        self._stack.addWidget(self._orbital_view)  # 1: orbital
+        self._stack.addWidget(self._drawer_view)   # 2: drawer
+        outer.addWidget(self._stack)
+
+        self._sync_pin_style()
+
+    @staticmethod
+    def _make_icon_btn(text: str, tip: str, slot, danger: bool = False) -> QPushButton:
+        b = QPushButton(text)
+        b.setToolTip(tip)
+        b.setCursor(Qt.CursorShape.PointingHandCursor)
+        b.setFixedSize(22, 22)
+        hover_col = T.RED if danger else T.PINK
+        b.setStyleSheet(
+            f"QPushButton {{ background:transparent; color:{T.SUBTEXT0}; border:none; border-radius:5px; font-size:12px; }}"
+            f"QPushButton:hover {{ background:{T.rgba_str(T.SURFACE0, 0.85)}; color:{hover_col}; }}"
+        )
+        b.clicked.connect(slot)
+        return b
+
+    def _sync_pin_style(self) -> None:
+        if self._topmost:
+            self._pin_btn.setStyleSheet(
+                f"QPushButton {{ background:{T.rgba_str(T.PINK, 0.2)}; color:{T.PINK}; "
+                f"border:1px solid {T.rgba_str(T.PINK, 0.5)}; border-radius:5px; font-size:11px; }}"
+            )
+        else:
+            self._pin_btn.setStyleSheet(
+                f"QPushButton {{ background:transparent; color:{T.OVERLAY0}; border:none; border-radius:5px; font-size:11px; }}"
+                f"QPushButton:hover {{ background:{T.rgba_str(T.SURFACE0, 0.85)}; color:{T.TEXT}; }}"
+            )
+
+    def _setup_shortcuts(self) -> None:
+        QShortcut(QKeySequence("Ctrl+Tab"), self, activated=self.cycle_mode)
+        QShortcut(QKeySequence("Tab"), self, activated=self.cycle_mode)
+        QShortcut(QKeySequence("1"), self, activated=lambda: self.set_mode("dock"))
+        QShortcut(QKeySequence("2"), self, activated=lambda: self.set_mode("orbital"))
+        QShortcut(QKeySequence("3"), self, activated=lambda: self.set_mode("drawer"))
+        QShortcut(QKeySequence("M"), self, activated=self._toggle_collapse_current)
+        QShortcut(QKeySequence("T"), self, activated=self._toggle_topmost)
+        QShortcut(QKeySequence("Space"), self, activated=self._toggle_pause)
+        QShortcut(QKeySequence("Escape"), self, activated=self.hide)
+
+    # ------------------------------------------------------------------
+    # System Tray Icon & Context Menu
+    # ------------------------------------------------------------------
+    def _setup_tray(self) -> None:
+        self._tray = QSystemTrayIcon(create_cat_tray_icon(), self)
+        self._tray.setToolTip("PerfLite · Catppuccin Macchiato")
+        self._tray.activated.connect(self._on_tray_activated)
+
+        menu = QMenu()
+        act_cycle = QAction("⇄ 循环切换 UI 模式 (Ctrl+Tab)", self)
+        act_cycle.triggered.connect(self.cycle_mode)
+        menu.addAction(act_cycle)
+        menu.addSeparator()
+
+        self._tray_mode_acts: dict[str, QAction] = {}
+        for m, title in (
+            ("dock", "方案 A · Macchiato 亚克力全能侧栏"),
+            ("orbital", "方案 B · 太空站像素终端控制台"),
+            ("drawer", "方案 C · VS Code 状态条 + 全量抽屉"),
+        ):
+            a = QAction(title, self)
+            a.setCheckable(True)
+            a.triggered.connect(lambda _=False, mode=m: (self.show_and_raise(), self.set_mode(mode)))
+            menu.addAction(a)
+            self._tray_mode_acts[m] = a
+
+        menu.addSeparator()
+
+        self._tray_top_act = QAction("窗口置顶 (Always on Top)", self)
+        self._tray_top_act.setCheckable(True)
+        self._tray_top_act.setChecked(self._topmost)
+        self._tray_top_act.triggered.connect(self._toggle_topmost)
+        menu.addAction(self._tray_top_act)
+
+        self._tray_ct_act = QAction("鼠标穿透 (Click-Through)", self)
+        self._tray_ct_act.setCheckable(True)
+        self._tray_ct_act.setChecked(False)
+        self._tray_ct_act.triggered.connect(self._toggle_click_through)
+        menu.addAction(self._tray_ct_act)
+
+        self._tray_pause_act = QAction("暂停采样", self)
+        self._tray_pause_act.setCheckable(True)
+        self._tray_pause_act.triggered.connect(self._toggle_pause)
+        menu.addAction(self._tray_pause_act)
+
+        menu.addSeparator()
+
+        act_show = QAction("显示 / 隐藏窗口", self)
+        act_show.triggered.connect(self._toggle_visible)
+        menu.addAction(act_show)
+
+        act_quit = QAction("退出 PerfLite", self)
+        act_quit.triggered.connect(self._quit_app)
+        menu.addAction(act_quit)
+
+        self._tray.setContextMenu(menu)
+        self._tray.show()
+
+    def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
+        if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
+            if self.isVisible():
+                self.raise_()
+                self.activateWindow()
+            else:
+                self.show_and_raise()
+
+    def show_and_raise(self) -> None:
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        self._apply_native_effects()
+
+    def _toggle_visible(self) -> None:
+        if self.isVisible():
+            self.hide()
+        else:
+            self.show_and_raise()
+
+    # ------------------------------------------------------------------
+    # Settings Popup Menu (Opacity Slider, Refresh Rate, Blur, Click-Through)
+    # ------------------------------------------------------------------
+    def _open_settings_menu(self) -> None:
+        menu = QMenu(self)
+
+        # Opacity slider embedded in menu
+        sl_holder = QWidget()
+        sl_lay = QHBoxLayout(sl_holder)
+        sl_lay.setContentsMargins(10, 6, 10, 6)
+        sl_lay.setSpacing(8)
+        lbl = QLabel("背景透明度")
+        lbl.setStyleSheet(f"color:{T.SUBTEXT1}; font-size:11.5px;")
+        slider = QSlider(Qt.Orientation.Horizontal)
+        slider.setRange(65, 100)
+        slider.setValue(int(round(self._alpha * 100)))
+        slider.setFixedWidth(105)
+        val_lbl = QLabel(f"{int(round(self._alpha * 100))}%")
+        val_lbl.setFixedWidth(36)
+        val_lbl.setStyleSheet(f"color:{T.PINK}; font-size:11.5px; font-weight:600;")
+
+        def on_slide(v: int) -> None:
+            self._alpha = v / 100.0
+            val_lbl.setText(f"{v}%")
+            self._apply_opacity()
+
+        slider.valueChanged.connect(on_slide)
+        sl_lay.addWidget(lbl)
+        sl_lay.addWidget(slider)
+        sl_lay.addWidget(val_lbl)
+        wa = QWidgetAction(menu)
+        wa.setDefaultWidget(sl_holder)
+        menu.addAction(wa)
+        menu.addSeparator()
+
+        # Refresh rate submenu
+        rate_menu = menu.addMenu("采样间隔")
+        for ms, label in ((500, "0.5 秒 (高频)"), (1000, "1.0 秒 (推荐)"), (2000, "2.0 秒 (省电)")):
+            a = QAction(label, menu)
+            a.setCheckable(True)
+            a.setChecked(self._interval_ms == ms)
+            a.triggered.connect(lambda _=False, v=ms: self._set_interval(v))
+            rate_menu.addAction(a)
+
+        act_opaque = QAction("100% 纯硬件零透明 (极速防掉帧)", menu)
+        act_opaque.setCheckable(True)
+        act_opaque.setChecked(self._alpha >= 0.995)
+        act_opaque.triggered.connect(self._toggle_full_opaque)
+        menu.addAction(act_opaque)
+
+        act_ct = QAction("鼠标穿透 (在托盘右键取消)", menu)
+        act_ct.setCheckable(True)
+        act_ct.setChecked(self._click_through)
+        act_ct.triggered.connect(self._toggle_click_through)
+        menu.addAction(act_ct)
+
+        act_pause = QAction("恢复采样" if self._paused else "暂停采样", menu)
+        act_pause.triggered.connect(self._toggle_pause)
+        menu.addAction(act_pause)
+
+        menu.addSeparator()
+        act_reset = QAction("重置窗口位置到右上角", menu)
+        act_reset.triggered.connect(self._reset_position)
+        menu.addAction(act_reset)
+
+        menu.exec(self._cfg_btn.mapToGlobal(QPoint(0, self._cfg_btn.height() + 4)))
+        self._save_config()
+
+    # ------------------------------------------------------------------
+    # Mode Switching & Dynamic Resizing
+    # ------------------------------------------------------------------
+    def cycle_mode(self) -> None:
+        idx = (MODES.index(self._mode) + 1) % len(MODES)
+        self.set_mode(MODES[idx])
+
+    def set_mode(self, mode: str, anchor_preserve: bool = True) -> None:
+        if mode not in MODES:
+            mode = "dock"
+        prev_right = self.x() + self.width()
+        prev_top = self.y()
+
+        self._mode = mode
+        idx = MODES.index(mode)
+        self._stack.setCurrentIndex(idx)
+
+        # Update mode buttons styling & adaptive compact labels for narrow Dock mode
+        is_narrow = mode == "dock"
+        self._title_lbl.setVisible(not is_narrow or self._paused)
+        for m, btn in self._mode_btns.items():
+            btn.setText(MODE_SHORT_LABELS[m] if is_narrow else MODE_LABELS[m])
+            btn.setToolTip(f"切换到 {MODE_LABELS[m]}")
+            active = m == mode
+            pad = "0 7px" if not is_narrow else "0 8px"
+            if active:
+                btn.setStyleSheet(
+                    f"QPushButton {{ background:{T.rgba_str(T.PINK, 0.22)}; color:{T.PINK}; "
+                    f"border:1px solid {T.rgba_str(T.PINK, 0.65)}; border-radius:5px; "
+                    f"padding:{pad}; font-size:11px; font-weight:700; }}"
+                )
+            else:
+                btn.setStyleSheet(
+                    f"QPushButton {{ background:{T.rgba_str(T.MANTLE, 0.55)}; color:{T.SUBTEXT0}; "
+                    f"border:1px solid {T.rgba_str(T.SURFACE2, 0.35)}; border-radius:5px; "
+                    f"padding:{pad}; font-size:11px; }}"
+                    f"QPushButton:hover {{ color:{T.TEXT}; background:{T.rgba_str(T.SURFACE0, 0.85)}; }}"
+                )
+
+        for m, act in self._tray_mode_acts.items():
+            act.setChecked(m == mode)
+
+        self._dock_mini_btn.setVisible(mode == "dock")
+        self._dock_mini_btn.setText("展开" if self._dock_view.is_mini() else "微条")
+
+        if self._last_snap is not None:
+            self._update_active_view(self._last_snap)
+
+        self._fit_window_size(anchor_right=prev_right if anchor_preserve else None, anchor_top=prev_top if anchor_preserve else None)
+        self._apply_native_effects()
+        self.update()
+        self._save_config()
+
+    def _fit_window_size(self, anchor_right: int | None = None, anchor_top: int | None = None) -> None:
+        target_widths = {
+            "dock": 486,
+            "orbital": 848,
+            "drawer": 816,
+        }
+        w = target_widths.get(self._mode, 486)
+
+        # Temporarily set width and compute exact clean height of active page
+        active_page = self._stack.currentWidget()
+        for i in range(self._stack.count()):
+            p = self._stack.widget(i)
+            p.setSizePolicy(p.sizePolicy().horizontalPolicy(), p.sizePolicy().verticalPolicy())
+        self.setFixedWidth(w)
+        if active_page is not None:
+            active_page.adjustSize()
+            page_h = active_page.sizeHint().height()
+        else:
+            page_h = 400
+
+        target_h = 34 + page_h + 6
+        screen = QApplication.screenAt(self.frameGeometry().center()) or QApplication.primaryScreen()
+        if screen:
+            geo = screen.availableGeometry()
+            target_h = min(target_h, geo.height() - 24)
+            self.setFixedHeight(max(76, target_h))
+
+            if anchor_right is not None and anchor_top is not None:
+                # Keep anchored to right side if user was docked near right half of screen
+                if anchor_right > geo.center().x() + 60:
+                    nx = anchor_right - w
+                else:
+                    nx = self.x()
+                nx = max(geo.left(), min(geo.right() - w, nx))
+                ny = max(geo.top(), min(geo.bottom() - self.height(), anchor_top))
+                self.move(nx, ny)
+            else:
+                nx = max(geo.left(), min(geo.right() - w, self.x()))
+                ny = max(geo.top(), min(geo.bottom() - self.height(), self.y()))
+                self.move(nx, ny)
+        else:
+            self.setFixedHeight(max(76, target_h))
+
+    def _toggle_dock_mini(self) -> None:
+        new_mini = not self._dock_view.is_mini()
+        self._dock_view.set_mini_mode(new_mini)
+        self._dock_mini_btn.setText("展开" if new_mini else "微条")
+        self._save_config()
+
+    def _toggle_collapse_current(self) -> None:
+        if self._mode == "dock":
+            self._toggle_dock_mini()
+        elif self._mode == "drawer":
+            self._drawer_view.set_drawer_open(not self._drawer_view.is_drawer_open())
+            self._save_config()
+
+    def _sync_sort(self, key: str) -> None:
+        self._sort_by = key
+        self._dock_view.set_sort_by(key)
+        self._orbital_view.set_sort_by(key)
+        self._drawer_view.set_sort_by(key)
+        if self._last_snap is not None:
+            self._update_active_view(self._last_snap)
+        self._save_config()
+
+    def _set_interval(self, ms: int) -> None:
+        self._interval_ms = ms
+        self._worker.set_interval_ms(ms)
+        self._save_config()
+
+    def _toggle_pause(self) -> None:
+        self._paused = not self._paused
+        self._worker.set_paused(self._paused)
+        self._tray_pause_act.setChecked(self._paused)
+        self._title_lbl.setText("PerfLite (已暂停)" if self._paused else "PerfLite")
+
+    def _toggle_topmost(self) -> None:
+        self._topmost = not self._topmost
+        self._tray_top_act.setChecked(self._topmost)
+        self._sync_pin_style()
+        set_window_topmost(int(self.winId()), self._topmost)
+        self._save_config()
+
+    def _toggle_click_through(self) -> None:
+        self._click_through = not self._click_through
+        self._tray_ct_act.setChecked(self._click_through)
+        set_click_through(int(self.winId()), self._click_through)
+        if self._click_through:
+            self._tray.showMessage(
+                "PerfLite 已开启鼠标穿透",
+                "点击将穿透到桌面/游戏，如需恢复请在右下角托盘图标右键取消勾选。",
+                QSystemTrayIcon.MessageIcon.Information,
+                2600,
+            )
+
+    def _apply_opacity(self) -> None:
+        # 1.0 removes WS_EX_LAYERED completely; <1.0 uses fast GPU LWA_ALPHA uniform
+        val = 1.0 if self._alpha >= 0.995 else max(0.65, min(0.99, self._alpha))
+        self.setWindowOpacity(val)
+
+    def _toggle_full_opaque(self) -> None:
+        self._alpha = 0.90 if self._alpha >= 0.995 else 1.0
+        self._apply_opacity()
+        self._save_config()
+
+    def _reset_position(self) -> None:
+        screen = QApplication.primaryScreen()
+        if screen:
+            geo = screen.availableGeometry()
+            self.move(max(geo.left(), geo.right() - self.width() - 18), geo.top() + 28)
+            self._save_config()
+
+    def _apply_native_effects(self) -> None:
+        hwnd = int(self.winId())
+        border_hex = T.BLUE if self._mode == "orbital" else T.MAUVE
+        apply_win11_native_frame(hwnd, border_hex=border_hex, dark=True)
+        set_window_topmost(hwnd, self._topmost)
+        if self._click_through:
+            set_click_through(hwnd, True)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        QTimer.singleShot(10, self._apply_native_effects)
+
+    # ------------------------------------------------------------------
+    # Hardware-Composited Catppuccin Surface (DWM handles rounded clip & border)
+    # ------------------------------------------------------------------
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        r = self.rect()
+        if self._mode == "orbital":
+            p.fillRect(r, T.qcolor(T.CRUST))
+            p.setPen(QPen(T.qcolor(T.BLUE, 175), 1.0))
+            p.drawRect(r.adjusted(0, 0, -1, -1))
+        else:
+            p.fillRect(r, T.qcolor(T.BASE))
+            # Signature VS Code Sakura Pink subtle top accent line
+            pen_pink = QPen(T.qcolor(T.PINK, 210 if self._mode == "drawer" else 130), 2.0)
+            p.setPen(pen_pink)
+            p.drawLine(10, 1, r.width() - 10, 1)
+
+    # ------------------------------------------------------------------
+    # True Win32 Kernel Drag (WM_NCHITTEST -> HTCAPTION, Zero Qt Event Lag)
+    # ------------------------------------------------------------------
+    def _is_interactive_child(self, local_pt: QPoint) -> bool:
+        w = self.childAt(local_pt)
+        while w is not None and w is not self:
+            if isinstance(w, (QPushButton, QSlider, HybridThreadGridWidget)):
+                return True
+            w = w.parentWidget()
+        return False
+
+    def nativeEvent(self, eventType, message):
+        try:
+            if eventType == b"windows_generic_MSG":
+                msg = wt.MSG.from_address(int(message))
+                m = msg.message
+                if m == 0x0084:  # WM_NCHITTEST -> Native OS titlebar drag anywhere non-interactive
+                    local_pt = self.mapFromGlobal(QCursor.pos())
+                    if self.rect().contains(local_pt) and not self._is_interactive_child(local_pt):
+                        return True, 2  # HTCAPTION
+                    return True, 1  # HTCLIENT
+                elif m == 0x00A3:  # WM_NCLBUTTONDBLCLK -> Prevent maximize; toggle collapse in titlebar
+                    local_pt = self.mapFromGlobal(QCursor.pos())
+                    if local_pt.y() <= 36:
+                        QTimer.singleShot(0, self._toggle_collapse_current)
+                    return True, 0
+                elif m == 0x00A5:  # WM_NCRBUTTONUP -> Suppress ugly default Win32 system menu
+                    return True, 0
+                elif m == 0x0231:  # WM_ENTERSIZEMOVE -> Pause worker & repaints for 144Hz zero-stall drag
+                    self._is_moving = True
+                    self._worker.set_drag_paused(True)
+                elif m == 0x0232:  # WM_EXITSIZEMOVE -> Edge-snap & resume telemetry
+                    self._is_moving = False
+                    self._worker.set_drag_paused(False)
+                    self._snap_to_screen_edge()
+                    self._save_timer.start()
+                    if self._last_snap is not None:
+                        self._update_active_view(self._last_snap)
+        except Exception:
+            pass
+        return super().nativeEvent(eventType, message)
+
+    def _snap_to_screen_edge(self) -> None:
+        screen = QApplication.screenAt(self.frameGeometry().center()) or QApplication.primaryScreen()
+        if not screen:
+            return
+        geo = screen.availableGeometry()
+        x, y = self.x(), self.y()
+        snap = 16
+        if abs(x - geo.left()) < snap:
+            x = geo.left()
+        elif abs((x + self.width()) - geo.right()) < snap:
+            x = geo.right() - self.width()
+        if abs(y - geo.top()) < snap:
+            y = geo.top()
+        elif abs((y + self.height()) - geo.bottom()) < snap:
+            y = geo.bottom() - self.height()
+        if x != self.x() or y != self.y():
+            self.move(x, y)
+
+    def _update_active_view(self, s: TelemetrySnapshot) -> None:
+        if self._mode == "dock":
+            self._dock_view.update_snapshot(s)
+        elif self._mode == "orbital":
+            self._orbital_view.update_snapshot(s)
+        else:
+            self._drawer_view.update_snapshot(s)
+
+    # ------------------------------------------------------------------
+    # Telemetry Slot & Clean Exit
+    # ------------------------------------------------------------------
+    def _on_snapshot(self, s: TelemetrySnapshot) -> None:
+        self._last_snap = s
+        if self._is_moving:
+            return
+
+        # Update top chrome cat & battery
+        c_t = s.cpu_temp_c
+        cat = "(=x_x=)" if (c_t is not None and c_t >= 84) else ("(=•̀ω•́=)" if s.cpu_total >= 65 else "(=^･ω･^=)")
+        self._cat_badge.setText(cat)
+        if s.battery.present:
+            icon = "⚡" if s.battery.ac_online else "🔋"
+            self._bat_badge.setText(f"{icon}{s.battery.percent:.0f}%")
+            self._bat_badge.setVisible(True)
+        else:
+            self._bat_badge.setVisible(False)
+
+        # Only update the currently visible mode (cuts GUI work by ~70%)
+        self._update_active_view(s)
+
+        # Live Tray Tooltip
+        ct_s = f"{c_t:.0f}°C" if c_t is not None else "--"
+        gt_s = f"{s.dgpu_temp_c:.0f}°C" if s.dgpu_temp_c is not None else "--"
+        self._tray.setToolTip(
+            f"PerfLite ({MODE_LABELS[self._mode]})\n"
+            f"CPU {s.cpu_total:.0f}% ({ct_s}) | GPU {s.dgpu_util:.0f}% ({gt_s})\n"
+            f"RAM {s.ram_used_gb:.1f}/{s.ram_total_gb:.1f}G | NET ↓{T.format_net_rate(s.net_down_bps)}"
+        )
+
+    def _quit_app(self) -> None:
+        self._save_config()
+        self._worker.stop()
+        self._tray.hide()
+        QApplication.quit()
+
+    def closeEvent(self, event) -> None:
+        self._save_config()
+        self._worker.stop()
+        self._tray.hide()
+        super().closeEvent(event)
