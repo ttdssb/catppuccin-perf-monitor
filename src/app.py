@@ -37,21 +37,38 @@ from PySide6.QtWidgets import (
 from . import theme as T
 from .mode_dock import DockModeWidget
 from .mode_drawer import DrawerModeWidget
+from .mode_gauges import GaugesModeWidget
+from .mode_hud import HudModeWidget
+from .mode_island import IslandModeWidget
 from .mode_orbital import OrbitalModeWidget
 from .telemetry import TelemetrySnapshot, TelemetryWorker
-from .widgets import HybridThreadGridWidget
+from .widgets import HybridThreadGridWidget, KittyCompanionWidget
 from .win_native import apply_win11_native_frame, set_click_through, set_window_topmost
 
-MODES = ("dock", "orbital", "drawer")
+MODES = ("dock", "orbital", "drawer", "gauges", "hud", "island")
 MODE_LABELS = {
     "dock": "A 侧栏",
     "orbital": "B 太空站",
     "drawer": "C 状态条",
+    "gauges": "D 仪表盘",
+    "hud": "E 战术HUD",
+    "island": "F 灵动岛",
 }
 MODE_SHORT_LABELS = {
     "dock": "A",
     "orbital": "B",
     "drawer": "C",
+    "gauges": "D",
+    "hud": "E",
+    "island": "F",
+}
+MODE_MENU_DESCRIPTIONS = {
+    "dock": "1 · 方案 A · Macchiato 全能侧栏",
+    "orbital": "2 · 方案 B · 太空站像素终端台",
+    "drawer": "3 · 方案 C · VS Code 状态条 + 抽屉",
+    "gauges": "4 · 方案 D · 霓虹环形仪表舱",
+    "hud": "5 · 方案 E · 游戏战术角标 HUD",
+    "island": "6 · 方案 F · 萌猫灵动岛",
 }
 
 CONFIG_PATH = Path(__file__).resolve().parent.parent / "config.json"
@@ -135,6 +152,8 @@ class PerfMonitorWindow(QWidget):
         # Apply saved sub-states
         self._dock_view.set_mini_mode(bool(self._cfg.get("dock_mini", False)))
         self._drawer_view.set_drawer_open(bool(self._cfg.get("drawer_open", True)))
+        self._hud_view.set_horizontal(bool(self._cfg.get("hud_horizontal", False)))
+        self._island_view.set_expanded(bool(self._cfg.get("island_expanded", True)))
         self._sync_sort(self._sort_by)
 
         # Activate mode & position
@@ -167,6 +186,8 @@ class PerfMonitorWindow(QWidget):
             "sort_by": self._sort_by,
             "dock_mini": self._dock_view.is_mini(),
             "drawer_open": self._drawer_view.is_drawer_open(),
+            "hud_horizontal": self._hud_view.is_horizontal(),
+            "island_expanded": self._island_view.is_expanded(),
             "x": self.x(),
             "y": self.y(),
         }
@@ -223,9 +244,9 @@ class PerfMonitorWindow(QWidget):
         tl.addWidget(self._bat_badge)
         tl.addStretch(1)
 
-        # One-click Cycle Switcher Button + Direct A/B/C Pills
+        # One-click Cycle Switcher Button + Adaptive Mode Selector (Dropdown on narrow / Pills on wide)
         self._cycle_btn = QPushButton("⇄")
-        self._cycle_btn.setToolTip("一键循环切换 UI 模式 (Ctrl+Tab)")
+        self._cycle_btn.setToolTip("一键循环切换 6 套 UI (Ctrl+Tab)")
         self._cycle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._cycle_btn.setFixedSize(26, 22)
         self._cycle_btn.setStyleSheet(
@@ -236,9 +257,24 @@ class PerfMonitorWindow(QWidget):
         self._cycle_btn.clicked.connect(self.cycle_mode)
         tl.addWidget(self._cycle_btn)
 
+        # Compact Dropdown Picker (shown on narrow modes so 340px-486px never clips!)
+        self._mode_menu_btn = QPushButton("A 侧栏 ▾")
+        self._mode_menu_btn.setToolTip("选择 UI 风格 (快捷键 1-6)")
+        self._mode_menu_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._mode_menu_btn.setFixedHeight(22)
+        self._mode_menu_btn.setStyleSheet(
+            f"QPushButton {{ background:{T.rgba_str(T.PINK, 0.20)}; color:{T.PINK}; "
+            f"border:1px solid {T.rgba_str(T.PINK, 0.62)}; border-radius:5px; "
+            f"padding:0 8px; font-size:11px; font-weight:700; }}"
+            f"QPushButton:hover {{ background:{T.rgba_str(T.PINK, 0.32)}; }}"
+        )
+        self._mode_menu_btn.clicked.connect(self._open_mode_picker_menu)
+        tl.addWidget(self._mode_menu_btn)
+
+        # Direct 6-Mode Pills (shown on wide modes >= 580px)
         self._mode_btns: dict[str, QPushButton] = {}
         for m in MODES:
-            b = QPushButton(MODE_LABELS[m])
+            b = QPushButton(MODE_SHORT_LABELS[m])
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.setFixedHeight(22)
             b.clicked.connect(lambda _=False, mode=m: self.set_mode(mode))
@@ -268,14 +304,19 @@ class PerfMonitorWindow(QWidget):
 
         outer.addWidget(self._titlebar)
 
-        # --- Stacked 3 UI Modes ---
+        # --- Stacked 6 UI Modes ---
         self._stack = QStackedWidget()
         self._dock_view = DockModeWidget()
         self._orbital_view = OrbitalModeWidget()
         self._drawer_view = DrawerModeWidget()
+        self._gauges_view = GaugesModeWidget()
+        self._hud_view = HudModeWidget()
+        self._island_view = IslandModeWidget()
 
         self._dock_view.layout_size_changed.connect(self._fit_window_size)
         self._drawer_view.layout_size_changed.connect(self._fit_window_size)
+        self._hud_view.layout_size_changed.connect(self._on_hud_layout_changed)
+        self._island_view.layout_size_changed.connect(self._fit_window_size)
         self._dock_view.sort_changed.connect(self._sync_sort)
         self._orbital_view.sort_changed.connect(self._sync_sort)
         self._drawer_view.sort_changed.connect(self._sync_sort)
@@ -283,6 +324,9 @@ class PerfMonitorWindow(QWidget):
         self._stack.addWidget(self._dock_view)     # 0: dock
         self._stack.addWidget(self._orbital_view)  # 1: orbital
         self._stack.addWidget(self._drawer_view)   # 2: drawer
+        self._stack.addWidget(self._gauges_view)   # 3: gauges
+        self._stack.addWidget(self._hud_view)      # 4: hud
+        self._stack.addWidget(self._island_view)   # 5: island
         outer.addWidget(self._stack)
 
         self._sync_pin_style()
@@ -316,13 +360,22 @@ class PerfMonitorWindow(QWidget):
     def _setup_shortcuts(self) -> None:
         QShortcut(QKeySequence("Ctrl+Tab"), self, activated=self.cycle_mode)
         QShortcut(QKeySequence("Tab"), self, activated=self.cycle_mode)
-        QShortcut(QKeySequence("1"), self, activated=lambda: self.set_mode("dock"))
-        QShortcut(QKeySequence("2"), self, activated=lambda: self.set_mode("orbital"))
-        QShortcut(QKeySequence("3"), self, activated=lambda: self.set_mode("drawer"))
+        for idx, mode in enumerate(MODES, start=1):
+            QShortcut(QKeySequence(str(idx)), self, activated=lambda m=mode: self.set_mode(m))
         QShortcut(QKeySequence("M"), self, activated=self._toggle_collapse_current)
         QShortcut(QKeySequence("T"), self, activated=self._toggle_topmost)
         QShortcut(QKeySequence("Space"), self, activated=self._toggle_pause)
         QShortcut(QKeySequence("Escape"), self, activated=self.hide)
+
+    def _open_mode_picker_menu(self) -> None:
+        menu = QMenu(self)
+        for m in MODES:
+            a = QAction(MODE_MENU_DESCRIPTIONS[m], menu)
+            a.setCheckable(True)
+            a.setChecked(m == self._mode)
+            a.triggered.connect(lambda _=False, mode=m: self.set_mode(mode))
+            menu.addAction(a)
+        menu.exec(self._mode_menu_btn.mapToGlobal(QPoint(0, self._mode_menu_btn.height() + 4)))
 
     # ------------------------------------------------------------------
     # System Tray Icon & Context Menu
@@ -339,12 +392,8 @@ class PerfMonitorWindow(QWidget):
         menu.addSeparator()
 
         self._tray_mode_acts: dict[str, QAction] = {}
-        for m, title in (
-            ("dock", "方案 A · Macchiato 亚克力全能侧栏"),
-            ("orbital", "方案 B · 太空站像素终端控制台"),
-            ("drawer", "方案 C · VS Code 状态条 + 全量抽屉"),
-        ):
-            a = QAction(title, self)
+        for m in MODES:
+            a = QAction(MODE_MENU_DESCRIPTIONS[m], self)
             a.setCheckable(True)
             a.triggered.connect(lambda _=False, mode=m: (self.show_and_raise(), self.set_mode(mode)))
             menu.addAction(a)
@@ -477,6 +526,58 @@ class PerfMonitorWindow(QWidget):
         idx = (MODES.index(self._mode) + 1) % len(MODES)
         self.set_mode(MODES[idx])
 
+    def _target_width_for_mode(self) -> int:
+        if self._mode == "hud":
+            return 724 if self._hud_view.is_horizontal() else 348
+        return {
+            "dock": 486,
+            "orbital": 848,
+            "drawer": 816,
+            "gauges": 610,
+            "island": 416,
+        }.get(self._mode, 486)
+
+    def _refresh_titlebar_chrome(self) -> None:
+        w = self._target_width_for_mode()
+        is_compact = w < 560
+        is_ultra_narrow = w < 380
+
+        self._cat_badge.setVisible(True)
+        self._title_lbl.setVisible((not is_compact) or self._paused)
+        self._bat_badge.setVisible((not is_ultra_narrow) and (self._last_snap is None or self._last_snap.battery.present))
+
+        # Narrow modes use sleek dropdown picker; wide modes show all 6 quick pills
+        self._mode_menu_btn.setVisible(is_compact)
+        self._mode_menu_btn.setText(f"{MODE_LABELS[self._mode]} ▾")
+        for m, btn in self._mode_btns.items():
+            btn.setVisible(not is_compact)
+            active = m == self._mode
+            btn.setText(MODE_LABELS[m] if active else MODE_SHORT_LABELS[m])
+            btn.setToolTip(MODE_MENU_DESCRIPTIONS[m])
+            if active:
+                btn.setStyleSheet(
+                    f"QPushButton {{ background:{T.rgba_str(T.PINK, 0.22)}; color:{T.PINK}; "
+                    f"border:1px solid {T.rgba_str(T.PINK, 0.65)}; border-radius:5px; "
+                    f"padding:0 7px; font-size:11px; font-weight:700; }}"
+                )
+            else:
+                btn.setStyleSheet(
+                    f"QPushButton {{ background:{T.rgba_str(T.MANTLE, 0.55)}; color:{T.SUBTEXT0}; "
+                    f"border:1px solid {T.rgba_str(T.SURFACE2, 0.35)}; border-radius:5px; "
+                    f"padding:0 7px; font-size:11px; }}"
+                    f"QPushButton:hover {{ color:{T.TEXT}; background:{T.rgba_str(T.SURFACE0, 0.85)}; }}"
+                )
+
+        self._dock_mini_btn.setVisible(self._mode == "dock")
+        self._dock_mini_btn.setText("展开" if self._dock_view.is_mini() else "微条")
+
+    def _on_hud_layout_changed(self) -> None:
+        prev_right = self.x() + self.width()
+        prev_top = self.y()
+        self._refresh_titlebar_chrome()
+        self._fit_window_size(anchor_right=prev_right, anchor_top=prev_top)
+        self._save_config()
+
     def set_mode(self, mode: str, anchor_preserve: bool = True) -> None:
         if mode not in MODES:
             mode = "dock"
@@ -487,33 +588,10 @@ class PerfMonitorWindow(QWidget):
         idx = MODES.index(mode)
         self._stack.setCurrentIndex(idx)
 
-        # Update mode buttons styling & adaptive compact labels for narrow Dock mode
-        is_narrow = mode == "dock"
-        self._title_lbl.setVisible(not is_narrow or self._paused)
-        for m, btn in self._mode_btns.items():
-            btn.setText(MODE_SHORT_LABELS[m] if is_narrow else MODE_LABELS[m])
-            btn.setToolTip(f"切换到 {MODE_LABELS[m]}")
-            active = m == mode
-            pad = "0 7px" if not is_narrow else "0 8px"
-            if active:
-                btn.setStyleSheet(
-                    f"QPushButton {{ background:{T.rgba_str(T.PINK, 0.22)}; color:{T.PINK}; "
-                    f"border:1px solid {T.rgba_str(T.PINK, 0.65)}; border-radius:5px; "
-                    f"padding:{pad}; font-size:11px; font-weight:700; }}"
-                )
-            else:
-                btn.setStyleSheet(
-                    f"QPushButton {{ background:{T.rgba_str(T.MANTLE, 0.55)}; color:{T.SUBTEXT0}; "
-                    f"border:1px solid {T.rgba_str(T.SURFACE2, 0.35)}; border-radius:5px; "
-                    f"padding:{pad}; font-size:11px; }}"
-                    f"QPushButton:hover {{ color:{T.TEXT}; background:{T.rgba_str(T.SURFACE0, 0.85)}; }}"
-                )
-
         for m, act in self._tray_mode_acts.items():
             act.setChecked(m == mode)
 
-        self._dock_mini_btn.setVisible(mode == "dock")
-        self._dock_mini_btn.setText("展开" if self._dock_view.is_mini() else "微条")
+        self._refresh_titlebar_chrome()
 
         if self._last_snap is not None:
             self._update_active_view(self._last_snap)
@@ -524,18 +602,9 @@ class PerfMonitorWindow(QWidget):
         self._save_config()
 
     def _fit_window_size(self, anchor_right: int | None = None, anchor_top: int | None = None) -> None:
-        target_widths = {
-            "dock": 486,
-            "orbital": 848,
-            "drawer": 816,
-        }
-        w = target_widths.get(self._mode, 486)
+        w = self._target_width_for_mode()
 
-        # Temporarily set width and compute exact clean height of active page
         active_page = self._stack.currentWidget()
-        for i in range(self._stack.count()):
-            p = self._stack.widget(i)
-            p.setSizePolicy(p.sizePolicy().horizontalPolicy(), p.sizePolicy().verticalPolicy())
         self.setFixedWidth(w)
         if active_page is not None:
             active_page.adjustSize()
@@ -548,10 +617,9 @@ class PerfMonitorWindow(QWidget):
         if screen:
             geo = screen.availableGeometry()
             target_h = min(target_h, geo.height() - 24)
-            self.setFixedHeight(max(76, target_h))
+            self.setFixedHeight(max(74, target_h))
 
             if anchor_right is not None and anchor_top is not None:
-                # Keep anchored to right side if user was docked near right half of screen
                 if anchor_right > geo.center().x() + 60:
                     nx = anchor_right - w
                 else:
@@ -564,7 +632,7 @@ class PerfMonitorWindow(QWidget):
                 ny = max(geo.top(), min(geo.bottom() - self.height(), self.y()))
                 self.move(nx, ny)
         else:
-            self.setFixedHeight(max(76, target_h))
+            self.setFixedHeight(max(74, target_h))
 
     def _toggle_dock_mini(self) -> None:
         new_mini = not self._dock_view.is_mini()
@@ -577,6 +645,11 @@ class PerfMonitorWindow(QWidget):
             self._toggle_dock_mini()
         elif self._mode == "drawer":
             self._drawer_view.set_drawer_open(not self._drawer_view.is_drawer_open())
+            self._save_config()
+        elif self._mode == "hud":
+            self._hud_view.toggle_horizontal()
+        elif self._mode == "island":
+            self._island_view.toggle_expanded()
             self._save_config()
 
     def _sync_sort(self, key: str) -> None:
@@ -637,8 +710,15 @@ class PerfMonitorWindow(QWidget):
 
     def _apply_native_effects(self) -> None:
         hwnd = int(self.winId())
-        border_hex = T.BLUE if self._mode == "orbital" else T.MAUVE
-        apply_win11_native_frame(hwnd, border_hex=border_hex, dark=True)
+        border_map = {
+            "dock": T.MAUVE,
+            "orbital": T.BLUE,
+            "drawer": T.MAUVE,
+            "gauges": T.TEAL,
+            "hud": T.PINK,
+            "island": T.PINK,
+        }
+        apply_win11_native_frame(hwnd, border_hex=border_map.get(self._mode, T.MAUVE), dark=True)
         set_window_topmost(hwnd, self._topmost)
         if self._click_through:
             set_click_through(hwnd, True)
@@ -657,11 +737,15 @@ class PerfMonitorWindow(QWidget):
             p.fillRect(r, T.qcolor(T.CRUST))
             p.setPen(QPen(T.qcolor(T.BLUE, 175), 1.0))
             p.drawRect(r.adjusted(0, 0, -1, -1))
+        elif self._mode == "hud":
+            p.fillRect(r, T.qcolor(T.CRUST))
+            p.setPen(QPen(T.qcolor(T.PINK, 190), 2.0))
+            p.drawLine(0, 0, r.width(), 0)
         else:
             p.fillRect(r, T.qcolor(T.BASE))
-            # Signature VS Code Sakura Pink subtle top accent line
-            pen_pink = QPen(T.qcolor(T.PINK, 210 if self._mode == "drawer" else 130), 2.0)
-            p.setPen(pen_pink)
+            accent = T.TEAL if self._mode == "gauges" else T.PINK
+            pen_top = QPen(T.qcolor(accent, 210 if self._mode in ("drawer", "island") else 135), 2.0)
+            p.setPen(pen_top)
             p.drawLine(10, 1, r.width() - 10, 1)
 
     # ------------------------------------------------------------------
@@ -670,7 +754,7 @@ class PerfMonitorWindow(QWidget):
     def _is_interactive_child(self, local_pt: QPoint) -> bool:
         w = self.childAt(local_pt)
         while w is not None and w is not self:
-            if isinstance(w, (QPushButton, QSlider, HybridThreadGridWidget)):
+            if isinstance(w, (QPushButton, QSlider, HybridThreadGridWidget, KittyCompanionWidget)):
                 return True
             w = w.parentWidget()
         return False
@@ -729,8 +813,14 @@ class PerfMonitorWindow(QWidget):
             self._dock_view.update_snapshot(s)
         elif self._mode == "orbital":
             self._orbital_view.update_snapshot(s)
-        else:
+        elif self._mode == "drawer":
             self._drawer_view.update_snapshot(s)
+        elif self._mode == "gauges":
+            self._gauges_view.update_snapshot(s)
+        elif self._mode == "hud":
+            self._hud_view.update_snapshot(s)
+        else:
+            self._island_view.update_snapshot(s)
 
     # ------------------------------------------------------------------
     # Telemetry Slot & Clean Exit
@@ -744,7 +834,7 @@ class PerfMonitorWindow(QWidget):
         c_t = s.cpu_temp_c
         cat = "(=x_x=)" if (c_t is not None and c_t >= 84) else ("(=•̀ω•́=)" if s.cpu_total >= 65 else "(=^･ω･^=)")
         self._cat_badge.setText(cat)
-        if s.battery.present:
+        if s.battery.present and self._target_width_for_mode() >= 380:
             icon = "⚡" if s.battery.ac_online else "🔋"
             self._bat_badge.setText(f"{icon}{s.battery.percent:.0f}%")
             self._bat_badge.setVisible(True)

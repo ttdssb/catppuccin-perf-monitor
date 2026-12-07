@@ -2,8 +2,17 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QConicalGradient,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QRadialGradient,
+)
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -569,3 +578,302 @@ def set_chip_button_active(btn: QPushButton, active: bool) -> None:
             f"padding:2px 8px; font-size:11.5px; }}"
             f"QPushButton:hover {{ color:{T.TEXT}; background:{T.rgba_str(T.SURFACE0, 0.8)}; }}"
         )
+
+
+class ArcGaugeWidget(QWidget):
+    """High-DPI 240-degree neon Catppuccin radial arc gauge for Mode D."""
+
+    def __init__(
+        self,
+        title: str,
+        start_hex: str = T.PINK,
+        end_hex: str = T.MAUVE,
+        size: int = 122,
+        parent=None,
+    ) -> None:
+        super().__init__(parent)
+        self._title = title
+        self._start_hex = start_hex
+        self._end_hex = end_hex
+        self._value = 0.0
+        self._center_text = "--%"
+        self._sub_text = "--"
+        self._foot_text = ""
+        self._accent_override: str | None = None
+        self.setFixedSize(size, size + 16)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+
+    def set_reading(
+        self,
+        percent: float,
+        center_text: str,
+        sub_text: str,
+        foot_text: str = "",
+        alert_hex: str | None = None,
+    ) -> None:
+        self._value = max(0.0, min(100.0, percent))
+        self._center_text = center_text
+        self._sub_text = sub_text
+        self._foot_text = foot_text
+        self._accent_override = alert_hex
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        w = float(self.width())
+        dial = min(w - 10.0, float(self.height()) - 22.0)
+        cx = w / 2.0
+        cy = dial / 2.0 + 6.0
+        radius = dial / 2.0 - 7.0
+        arc_rect = QRectF(cx - radius, cy - radius, radius * 2.0, radius * 2.0)
+
+        # 240-degree sweep: starts at 210 deg (bottom-left), sweeps clockwise (-240 deg)
+        start_deg = 210.0
+        span_deg = -240.0
+
+        # Background track
+        track_pen = QPen(T.qcolor(T.SURFACE1, 130), 8.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        p.setPen(track_pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawArc(arc_rect, int(start_deg * 16), int(span_deg * 16))
+
+        # Active value arc with gradient & subtle glow
+        if self._value > 0.3:
+            c1 = self._accent_override or self._start_hex
+            c2 = self._accent_override or self._end_hex
+            sweep = span_deg * (self._value / 100.0)
+            grad = QLinearGradient(arc_rect.left(), arc_rect.bottom(), arc_rect.right(), arc_rect.top())
+            grad.setColorAt(0.0, T.qcolor(c1))
+            grad.setColorAt(1.0, T.qcolor(c2))
+
+            # Soft outer glow
+            glow_pen = QPen(T.qcolor(c1, 55), 13.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            p.setPen(glow_pen)
+            p.drawArc(arc_rect, int(start_deg * 16), int(sweep * 16))
+
+            # Crisp neon arc
+            val_pen = QPen(QBrush(grad), 8.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            p.setPen(val_pen)
+            p.drawArc(arc_rect, int(start_deg * 16), int(sweep * 16))
+
+        # Center Big Value
+        p.setPen(T.qcolor(T.TEXT))
+        f_big = T.make_mono_font(13.0, bold=True)
+        p.setFont(f_big)
+        p.drawText(QRectF(0, cy - 19, w, 24), Qt.AlignmentFlag.AlignCenter, self._center_text)
+
+        # Center Sub-metric (Temp / GB)
+        p.setPen(T.qcolor(self._accent_override or self._start_hex))
+        f_sub = T.make_mono_font(8.5, bold=True)
+        p.setFont(f_sub)
+        p.drawText(QRectF(0, cy + 5, w, 16), Qt.AlignmentFlag.AlignCenter, self._sub_text)
+
+        # Bottom Title
+        p.setPen(T.qcolor(T.SUBTEXT1))
+        f_title = T.make_mono_font(9.0, bold=True)
+        p.setFont(f_title)
+        p.drawText(QRectF(0, cy + radius - 6, w, 16), Qt.AlignmentFlag.AlignCenter, self._title)
+
+        # Footer detail line
+        if self._foot_text:
+            p.setPen(T.qcolor(T.SUBTEXT0))
+            f_foot = T.make_mono_font(7.8, bold=False)
+            p.setFont(f_foot)
+            p.drawText(QRectF(0, cy + radius + 9, w, 14), Qt.AlignmentFlag.AlignCenter, self._foot_text)
+
+
+class KittyCompanionWidget(QWidget):
+    """Interactive animated Catppuccin chibi kitty that reacts to CPU/GPU load, temp, and clicks!"""
+
+    petted = Signal()
+
+    def __init__(self, size: int = 56, parent=None) -> None:
+        super().__init__(parent)
+        self._size = size
+        self._mood = "idle"  # 'idle' | 'active' | 'busy' | 'hot' | 'happy'
+        self._phase = 0
+        self._blink = False
+        self._pet_ticks = 0
+        self.setFixedSize(size, size)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip("点我摸摸小猫 (=^･ω･^=)")
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+
+        self._anim = QTimer(self)
+        self._anim.setInterval(260)
+        self._anim.timeout.connect(self._tick_anim)
+        self._anim.start()
+
+    def set_telemetry_mood(self, cpu_pct: float, gpu_pct: float, temp_c: float | None) -> None:
+        if temp_c is not None and temp_c >= 82.0:
+            self._mood = "hot"
+        elif cpu_pct >= 65.0 or gpu_pct >= 72.0:
+            self._mood = "busy"
+        elif cpu_pct >= 22.0 or gpu_pct >= 28.0:
+            self._mood = "active"
+        else:
+            self._mood = "idle"
+        self.update()
+
+    def _tick_anim(self) -> None:
+        if not self.isVisible():
+            return
+        self._phase = (self._phase + 1) % 24
+        self._blink = self._phase in (11,)
+        if self._pet_ticks > 0:
+            self._pet_ticks -= 1
+        self.update()
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._pet_ticks = 9  # ~2.3 seconds of happy hearts
+            self.petted.emit()
+            self.update()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        s = self._size / 64.0
+        p.scale(s, s)
+
+        mood = "happy" if self._pet_ticks > 0 else self._mood
+        bob = -1.6 if (self._phase % 4 in (1, 2) and mood in ("busy", "happy")) else (-0.8 if self._phase % 8 < 4 else 0.0)
+        p.translate(0.0, bob)
+
+        # Soft cosmic aura behind kitty
+        aura_col = {
+            "idle": T.BLUE,
+            "active": T.PINK,
+            "busy": T.MAUVE,
+            "hot": T.RED,
+            "happy": T.PINK,
+        }.get(mood, T.PINK)
+        aura = QRadialGradient(32, 34, 28)
+        aura.setColorAt(0.0, T.qcolor(aura_col, 72))
+        aura.setColorAt(1.0, T.qcolor(aura_col, 0))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(aura))
+        p.drawEllipse(QPointF(32, 34), 28, 28)
+
+        # Ears + plump head
+        ear_l = QPainterPath()
+        ear_l.moveTo(14, 30)
+        ear_l.quadTo(11, 11, 18, 10)
+        ear_l.quadTo(25, 10, 29, 21)
+        ear_l.closeSubpath()
+
+        ear_r = QPainterPath()
+        ear_r.moveTo(50, 30)
+        ear_r.quadTo(53, 11, 46, 10)
+        ear_r.quadTo(39, 10, 35, 21)
+        ear_r.closeSubpath()
+
+        head = QPainterPath()
+        head.addEllipse(QRectF(12, 18, 40, 34))
+        sil = head.united(ear_l).united(ear_r)
+
+        fur_top = "#FFD6EA" if mood == "hot" else "#FCE2F3"
+        fur_bot = "#F5A0B8" if mood == "hot" else "#EAB5DE"
+        grad = QLinearGradient(32, 12, 32, 52)
+        grad.setColorAt(0.0, QColor(fur_top))
+        grad.setColorAt(1.0, QColor(fur_bot))
+        p.setPen(QPen(T.qcolor(T.RED if mood == "hot" else T.MAUVE), 2.0))
+        p.setBrush(QBrush(grad))
+        p.drawPath(sil)
+
+        # Inner ears
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor("#E38BB5"))
+        ie_l = QPainterPath()
+        ie_l.moveTo(17, 25)
+        ie_l.quadTo(16, 15, 20, 14)
+        ie_l.quadTo(23, 14, 25, 21)
+        ie_l.closeSubpath()
+        ie_r = QPainterPath()
+        ie_r.moveTo(47, 25)
+        ie_r.quadTo(48, 15, 44, 14)
+        ie_r.quadTo(41, 14, 39, 21)
+        ie_r.closeSubpath()
+        p.drawPath(ie_l)
+        p.drawPath(ie_r)
+
+        # Rosy cheeks
+        p.setBrush(QColor(237, 135, 150, 155 if mood in ("happy", "hot") else 115))
+        p.drawEllipse(QRectF(16, 36, 7, 4))
+        p.drawEllipse(QRectF(41, 36, 7, 4))
+
+        # Eyes by mood
+        if mood == "happy":
+            # Joyful ^ ^ curved eyes
+            pen = QPen(QColor("#24273A"), 2.3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            p.setPen(pen)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            for ex in (23.0, 41.0):
+                arc = QPainterPath()
+                arc.moveTo(ex - 4, 34)
+                arc.quadTo(ex, 28, ex + 4, 34)
+                p.drawPath(arc)
+        elif mood == "hot":
+            # Flustered >< eyes + blue sweat drop
+            pen = QPen(QColor("#24273A"), 2.1, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            p.setPen(pen)
+            p.drawLine(QPointF(20, 30), QPointF(26, 33))
+            p.drawLine(QPointF(26, 33), QPointF(20, 36))
+            p.drawLine(QPointF(44, 30), QPointF(38, 33))
+            p.drawLine(QPointF(38, 33), QPointF(44, 36))
+            # Cute sweat drop
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(T.qcolor(T.BLUE))
+            drop = QPainterPath()
+            drop.moveTo(51, 20)
+            drop.quadTo(55, 26, 51, 28)
+            drop.quadTo(47, 26, 51, 20)
+            p.drawPath(drop)
+        elif self._blink or (mood == "idle" and self._phase % 16 in (6, 7)):
+            # Cozy sleepy closed eyes
+            pen = QPen(QColor("#24273A"), 2.1, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            p.setPen(pen)
+            p.drawLine(QPointF(19, 33), QPointF(27, 33))
+            p.drawLine(QPointF(37, 33), QPointF(45, 33))
+        else:
+            # Shiny anime eyes
+            for ex in (23.0, 41.0):
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor("#24273A"))
+                p.drawEllipse(QPointF(ex, 33), 4.0, 4.4)
+                p.setBrush(QColor("#FFFFFF"))
+                p.drawEllipse(QPointF(ex - 1.3, 31.3), 1.5, 1.6)
+                p.drawEllipse(QPointF(ex + 1.3, 34.6), 0.75, 0.75)
+            if mood == "busy":
+                # Determined little eyebrows
+                pen = QPen(QColor("#363A4F"), 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+                p.setPen(pen)
+                p.drawLine(QPointF(19, 27), QPointF(26, 29))
+                p.drawLine(QPointF(45, 27), QPointF(38, 29))
+
+        # Cute ":3" mouth
+        mpen = QPen(QColor("#363A4F"), 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        p.setPen(mpen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        mp = QPainterPath()
+        mp.moveTo(28.0, 39.5)
+        mp.quadTo(30.0, 42.5, 32.0, 39.5)
+        mp.quadTo(34.0, 42.5, 36.0, 39.5)
+        p.drawPath(mp)
+
+        # Floating heart when petted or tiny sparkle/zZz
+        p.setFont(T.make_mono_font(8.5, bold=True))
+        if mood == "happy":
+            hy = 12.0 - (self._phase % 4) * 1.4
+            p.setPen(T.qcolor(T.RED))
+            p.drawText(QRectF(44, hy, 18, 14), Qt.AlignmentFlag.AlignCenter, "♥")
+        elif mood == "idle" and self._phase % 8 < 4:
+            p.setPen(T.qcolor(T.LAVENDER, 200))
+            p.drawText(QRectF(46, 5, 16, 12), Qt.AlignmentFlag.AlignCenter, "✦")
+        elif mood == "busy":
+            p.setPen(T.qcolor(T.YELLOW))
+            p.drawText(QRectF(46, 5, 16, 12), Qt.AlignmentFlag.AlignCenter, "⚡")

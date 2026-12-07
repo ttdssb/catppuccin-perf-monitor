@@ -13,7 +13,12 @@ from src.theme import build_base_qss, make_mono_font
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="PerfLite Catppuccin Macchiato Performance Monitor")
-    parser.add_argument("--mode", choices=("dock", "orbital", "drawer"), default=None, help="Initial UI mode")
+    parser.add_argument(
+        "--mode",
+        choices=("dock", "orbital", "drawer", "gauges", "hud", "island"),
+        default=None,
+        help="Initial UI mode",
+    )
     args, qt_args = parser.parse_known_args()
 
     app = QApplication([sys.argv[0], *qt_args])
