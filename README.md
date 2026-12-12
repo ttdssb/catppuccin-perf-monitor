@@ -5,7 +5,7 @@
 <h1 align="center">PerfLite · Catppuccin Macchiato</h1>
 
 <p align="center">
-  轻量级 Windows 11 桌面全量性能监视器 · Catppuccin Macchiato 配色 · 6 套 UI 随心切换
+  轻量级 Windows 11 桌面全量性能监视器 · 6 套配色主题 + 6 套 UI 形态 + 中英双语实时切换
 </p>
 
 ---
@@ -24,6 +24,13 @@
   - **CPU**：自动通过 `GetLogicalProcessorInformationEx` 识别混合架构 P-Core / E-Core 线程拓扑；原生 Windows PDH 读取实时动态睿频、热区高精度温度、上下文切换与硬件中断/s。
   - **双显卡**：直连 NVIDIA NVML 读取独显核心/显存控制器占用、VRAM、温度、功耗、核心/显存频率、编解码引擎与 P-State，并结合 Windows PDH 读取核显与单进程 GPU 占用。
   - **内存 / 磁盘 / 网络 / 电池**：Win32 `GetPerformanceInfo` 活跃/备用缓存/已修改/提交/分页内存；PDH 物理盘 IOPS 与平均延迟；自动过滤 WinTUN/VPN 等虚拟网卡避免双倍计速；原生 `CallNtPowerInformation` 读取笔记本电池与供电状态。
+- **6 套精选配色主题热切换**：在 `⚙` 设置菜单、托盘右键或按快捷键 **`K`** 即可无重启切换（含深浅自适应 Windows 11 原生 DWM 边框与小猫毛色联动）：
+  - **Catppuccin Macchiato**（樱花紫，默认）
+  - **Catppuccin Mocha**（深邃摩卡）
+  - **Catppuccin Latte**（奶油浅色）
+  - **Tokyo Night**（东京霓虹夜）
+  - **Nord Frost**（北欧极光蓝）
+  - **Gruvbox Warm**（复古暖棕）
 - **中 / 英文实时双语切换**：顶部栏一键点 **`EN` / `中`**（或快捷键 `L`、`⚙` 设置、托盘右键、启动参数 `--lang en`），6 套 UI、托盘菜单与小猫台词全部即时切换，自动记忆。
 - **贴心桌面体验**：置顶开关、65%–100% 透明度调节、鼠标穿透（托盘右键随时取消）、采样频率切换（`0.5s / 1s / 2s`）、系统托盘图标、边缘磁吸与配置持久化。
 
@@ -54,7 +61,7 @@ uv pip install --python .venv\Scripts\python.exe -r requirements.txt
 .venv\Scripts\python.exe main.py --mode gauges   # 方案 D：霓虹环形仪表舱
 .venv\Scripts\python.exe main.py --mode hud      # 方案 E：游戏战术角标 HUD
 .venv\Scripts\python.exe main.py --mode island   # 方案 F：萌猫灵动岛
-.venv\Scripts\python.exe main.py --mode island --lang en  # 英文模式启动萌猫灵动岛
+.venv\Scripts\python.exe main.py --mode island --lang en --theme latte  # 浅色英文模式启动萌猫灵动岛
 ```
 
 ---
@@ -65,6 +72,7 @@ uv pip install --python .venv\Scripts\python.exe -r requirements.txt
 | :--- | :--- |
 | `Ctrl+Tab` / `Tab` | 循环切换 6 套 UI 模式（A → F） |
 | `1` – `6` | 直达方案 A / B / C / D / E / F |
+| `K` | 循环切换 6 套配色主题（Macchiato / Mocha / Latte / Tokyo Night / Nord / Gruvbox） |
 | `L` | 实时切换中文 / English 界面 |
 | `M` | 切换当前模式紧凑态（侧栏微条 / 抽屉收起 / HUD 横竖 / 灵动岛折叠） |
 | `T` | 切换窗口置顶 |
@@ -96,7 +104,7 @@ catppuccin-perf-monitor/
     ├── mode_hud.py        # 方案 E：游戏战术角标 HUD
     ├── mode_island.py     # 方案 F：萌猫灵动岛
     ├── i18n.py            # 中 / 英文实时双语本地化模块
-    └── theme.py           # Catppuccin Macchiato 配色与字体工具
+    └── theme.py           # 6 套配色主题注册表与字体工具
 ```
 
 ---

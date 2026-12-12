@@ -107,14 +107,42 @@ def create_cat_tray_icon() -> QIcon:
     return QIcon(pm)
 
 
-class PerfMonitorWindow(QWidget):
-    """Frameless native Windows 11 Catppuccin floating performance monitor with 6 switchable UI modes."""
+def create_theme_swatch_icon(theme_id: str) -> QIcon:
+    """Paint a crisp dual-tone color swatch circle representing a theme palette."""
+    p_def = T.THEMES.get(theme_id, T.THEMES["macchiato"])
+    size = 16
+    pm = QPixmap(size, size)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.setBrush(T.qcolor(str(p_def["BASE"])))
+    p.setPen(QPen(T.qcolor(str(p_def["MAUVE"])), 2.0))
+    p.drawEllipse(QRectF(1.5, 1.5, size - 3.0, size - 3.0))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(T.qcolor(str(p_def["PINK"])))
+    p.drawEllipse(QRectF(5.0, 5.0, 6.0, 6.0))
+    p.end()
+    return QIcon(pm)
 
-    def __init__(self, initial_mode: str | None = None, initial_lang: str | None = None) -> None:
+
+class PerfMonitorWindow(QWidget):
+    """Frameless native Windows 11 floating performance monitor with 6 UI modes & 6 color themes."""
+
+    def __init__(
+        self,
+        initial_mode: str | None = None,
+        initial_lang: str | None = None,
+        initial_theme: str | None = None,
+    ) -> None:
         super().__init__()
         self._cfg = self._load_config()
         lang_choice = initial_lang if initial_lang in ("zh", "en") else str(self._cfg.get("lang", "zh"))
         self._lang: str = I.set_lang(lang_choice)
+        theme_choice = initial_theme if initial_theme in T.THEMES else str(self._cfg.get("theme", "macchiato"))
+        self._theme: str = T.set_theme(theme_choice)
+        app_inst = QApplication.instance()
+        if app_inst is not None:
+            app_inst.setStyleSheet(T.build_base_qss())
         self._mode: str = initial_mode if initial_mode in MODES else self._cfg.get("mode", "dock")
         self._alpha: float = float(self._cfg.get("alpha", 0.92))
         self._topmost: bool = bool(self._cfg.get("topmost", True))
@@ -176,6 +204,7 @@ class PerfMonitorWindow(QWidget):
         data = {
             "mode": self._mode,
             "lang": self._lang,
+            "theme": self._theme,
             "alpha": round(self._alpha, 2),
             "topmost": self._topmost,
             "interval_ms": self._interval_ms,
@@ -315,6 +344,12 @@ class PerfMonitorWindow(QWidget):
 
         # --- Stacked 6 UI Modes ---
         self._stack = QStackedWidget()
+        self._create_mode_views()
+        outer.addWidget(self._stack)
+
+        self._style_titlebar_chrome()
+
+    def _create_mode_views(self) -> None:
         self._dock_view = DockModeWidget()
         self._orbital_view = OrbitalModeWidget()
         self._drawer_view = DrawerModeWidget()
@@ -336,8 +371,42 @@ class PerfMonitorWindow(QWidget):
         self._stack.addWidget(self._gauges_view)   # 3: gauges
         self._stack.addWidget(self._hud_view)      # 4: hud
         self._stack.addWidget(self._island_view)   # 5: island
-        outer.addWidget(self._stack)
 
+    def _style_titlebar_chrome(self) -> None:
+        self._cat_badge.setStyleSheet(f"color:{T.PINK}; font-weight:700; font-size:12px;")
+        self._title_lbl.setStyleSheet(f"color:{T.TEXT}; font-weight:700; font-size:12px;")
+        self._bat_badge.setStyleSheet(
+            f"color:{T.GREEN}; background:{T.rgba_str(T.GREEN, 0.14)}; "
+            f"border:1px solid {T.rgba_str(T.GREEN, 0.35)}; border-radius:8px; "
+            f"padding:1px 6px; font-size:11px;"
+        )
+        self._cycle_btn.setStyleSheet(
+            f"QPushButton {{ background:{T.rgba_str(T.MAUVE, 0.22)}; color:{T.MAUVE}; "
+            f"border:1px solid {T.rgba_str(T.MAUVE, 0.55)}; border-radius:5px; font-weight:700; font-size:12px; }}"
+            f"QPushButton:hover {{ background:{T.MAUVE}; color:{T.CRUST}; }}"
+        )
+        self._mode_menu_btn.setStyleSheet(
+            f"QPushButton {{ background:{T.rgba_str(T.PINK, 0.20)}; color:{T.PINK}; "
+            f"border:1px solid {T.rgba_str(T.PINK, 0.62)}; border-radius:5px; "
+            f"padding:0 8px; font-size:11px; font-weight:700; }}"
+            f"QPushButton:hover {{ background:{T.rgba_str(T.PINK, 0.32)}; }}"
+        )
+        self._dock_mini_btn.setStyleSheet(
+            f"QPushButton {{ background:{T.rgba_str(T.SURFACE0, 0.78)}; color:{T.PINK}; "
+            f"border:1px solid {T.rgba_str(T.PINK, 0.4)}; border-radius:5px; padding:0 7px; font-size:11px; }}"
+            f"QPushButton:hover {{ background:{T.SURFACE1}; }}"
+        )
+        self._lang_btn.setStyleSheet(
+            f"QPushButton {{ background:{T.rgba_str(T.TEAL, 0.16)}; color:{T.TEAL}; "
+            f"border:1px solid {T.rgba_str(T.TEAL, 0.45)}; border-radius:5px; font-weight:700; font-size:10.5px; }}"
+            f"QPushButton:hover {{ background:{T.TEAL}; color:{T.CRUST}; }}"
+        )
+        for btn, danger in ((self._cfg_btn, False), (self._hide_btn, False), (self._close_btn, True)):
+            hover_col = T.RED if danger else T.PINK
+            btn.setStyleSheet(
+                f"QPushButton {{ background:transparent; color:{T.SUBTEXT0}; border:none; border-radius:5px; font-size:12px; }}"
+                f"QPushButton:hover {{ background:{T.rgba_str(T.SURFACE0, 0.85)}; color:{hover_col}; }}"
+            )
         self._sync_pin_style()
 
     @staticmethod
@@ -373,6 +442,7 @@ class PerfMonitorWindow(QWidget):
             QShortcut(QKeySequence(str(idx)), self, activated=lambda m=mode: self.set_mode(m))
         QShortcut(QKeySequence("M"), self, activated=self._toggle_collapse_current)
         QShortcut(QKeySequence("L"), self, activated=self.toggle_language)
+        QShortcut(QKeySequence("K"), self, activated=self.cycle_theme)
         QShortcut(QKeySequence("T"), self, activated=self._toggle_topmost)
         QShortcut(QKeySequence("Space"), self, activated=self._toggle_pause)
         QShortcut(QKeySequence("Escape"), self, activated=self.hide)
@@ -386,6 +456,67 @@ class PerfMonitorWindow(QWidget):
             a.triggered.connect(lambda _=False, mode=m: self.set_mode(mode))
             menu.addAction(a)
         menu.exec(self._mode_menu_btn.mapToGlobal(QPoint(0, self._mode_menu_btn.height() + 4)))
+
+    # ------------------------------------------------------------------
+    # Live Theme Switching (6 Curated Themes, Zero Restart)
+    # ------------------------------------------------------------------
+    def cycle_theme(self) -> None:
+        idx = (T.THEME_ORDER.index(self._theme) + 1) % len(T.THEME_ORDER)
+        self.set_theme(T.THEME_ORDER[idx])
+
+    def set_theme(self, theme_id: str) -> None:
+        new_tid = T.set_theme(theme_id)
+        self._theme = new_tid
+        app_inst = QApplication.instance()
+        if app_inst is not None:
+            app_inst.setStyleSheet(T.build_base_qss())
+
+        # Capture sub-view states before rebuilding themed mode widgets
+        dock_mini = self._dock_view.is_mini()
+        dock_wave = self._dock_view._show_cpu_wave
+        orb_crt = self._orbital_view._crt_on
+        drw_open = self._drawer_view.is_drawer_open()
+        drw_tab = self._drawer_view._stack.currentIndex()
+        hud_horiz = self._hud_view.is_horizontal()
+        isl_exp = self._island_view.is_expanded()
+        isl_pets = self._island_view._pet_count
+
+        # Remove old mode views cleanly
+        while self._stack.count() > 0:
+            old_w = self._stack.widget(0)
+            self._stack.removeWidget(old_w)
+            old_w.deleteLater()
+
+        # Rebuild all 6 mode views using updated palette tokens
+        self._create_mode_views()
+        self._dock_view.set_mini_mode(dock_mini)
+        if dock_wave:
+            self._dock_view._toggle_cpu_visual()
+        if not orb_crt:
+            self._orbital_view._toggle_crt()
+        self._drawer_view.set_drawer_open(drw_open)
+        self._drawer_view._select_tab(drw_tab)
+        self._hud_view.set_horizontal(hud_horiz)
+        self._island_view.set_expanded(isl_exp)
+        self._island_view._pet_count = isl_pets
+        self._dock_view.set_sort_by(self._sort_by)
+        self._orbital_view.set_sort_by(self._sort_by)
+        self._drawer_view.set_sort_by(self._sort_by)
+
+        self._stack.setCurrentIndex(MODES.index(self._mode))
+        self._style_titlebar_chrome()
+        self._refresh_titlebar_chrome()
+
+        for tid, act in self._tray_theme_acts.items():
+            act.setChecked(tid == self._theme)
+
+        if self._last_snap is not None:
+            self._update_active_view(self._last_snap)
+
+        self._fit_window_size()
+        self._apply_native_effects()
+        self.update()
+        self._save_config()
 
     # ------------------------------------------------------------------
     # Live Language Switching (Chinese <-> English)
@@ -420,6 +551,9 @@ class PerfMonitorWindow(QWidget):
         self._tray_lang_en.setText(I.tr("menu.lang.en"))
         self._tray_lang_zh.setChecked(self._lang == "zh")
         self._tray_lang_en.setChecked(self._lang == "en")
+        self._tray_theme_menu.setTitle(I.tr("menu.theme"))
+        for tid, act in self._tray_theme_acts.items():
+            act.setText(I.tr(f"theme.{tid}"))
         self._tray_top_act.setText(I.tr("menu.topmost"))
         self._tray_ct_act.setText(I.tr("menu.click_through"))
         self._tray_pause_act.setText(I.tr("menu.pause"))
@@ -461,6 +595,16 @@ class PerfMonitorWindow(QWidget):
             self._tray_mode_acts[m] = a
 
         menu.addSeparator()
+
+        self._tray_theme_menu = menu.addMenu(I.tr("menu.theme"))
+        self._tray_theme_acts: dict[str, QAction] = {}
+        for tid in T.THEME_ORDER:
+            ta = QAction(create_theme_swatch_icon(tid), I.tr(f"theme.{tid}"), self)
+            ta.setCheckable(True)
+            ta.setChecked(self._theme == tid)
+            ta.triggered.connect(lambda _=False, t=tid: self.set_theme(t))
+            self._tray_theme_menu.addAction(ta)
+            self._tray_theme_acts[tid] = ta
 
         self._tray_lang_menu = menu.addMenu(I.tr("menu.language"))
         self._tray_lang_zh = QAction(I.tr("menu.lang.zh"), self)
@@ -558,6 +702,15 @@ class PerfMonitorWindow(QWidget):
         wa.setDefaultWidget(sl_holder)
         menu.addAction(wa)
         menu.addSeparator()
+
+        # Theme submenu with color swatch dots
+        theme_menu = menu.addMenu(I.tr("menu.theme"))
+        for tid in T.THEME_ORDER:
+            ta = QAction(create_theme_swatch_icon(tid), I.tr(f"theme.{tid}"), menu)
+            ta.setCheckable(True)
+            ta.setChecked(self._theme == tid)
+            ta.triggered.connect(lambda _=False, t=tid: self.set_theme(t))
+            theme_menu.addAction(ta)
 
         # Language submenu
         lang_menu = menu.addMenu(I.tr("menu.language"))
@@ -805,7 +958,7 @@ class PerfMonitorWindow(QWidget):
             "hud": T.PINK,
             "island": T.PINK,
         }
-        apply_win11_native_frame(hwnd, border_hex=border_map.get(self._mode, T.MAUVE), dark=True)
+        apply_win11_native_frame(hwnd, border_hex=border_map.get(self._mode, T.MAUVE), dark=T.IS_DARK)
         set_window_topmost(hwnd, self._topmost)
         if self._click_through:
             set_click_through(hwnd, True)

@@ -351,7 +351,7 @@ class ScanlineOverlayWidget(QWidget):
         if not self._enabled:
             return
         p = QPainter(self)
-        pen = QPen(QColor(18, 19, 30, 44), 1.0)
+        pen = QPen(QColor(18, 19, 30, 44) if T.IS_DARK else QColor(76, 79, 105, 18), 1.0)
         p.setPen(pen)
         w = self.width()
         for y in range(0, self.height(), 3):
@@ -535,23 +535,25 @@ class ProcessTableWidget(QWidget):
                 dsk_l.setText("")
 
 
-def make_mantle_card(radius: int = 11, border_hex: str = T.SURFACE2, border_alpha: float = 0.42) -> QFrame:
+def make_mantle_card(radius: int = 11, border_hex: str | None = None, border_alpha: float = 0.42) -> QFrame:
     card = QFrame()
     card.setObjectName("CatMantleCard")
+    b_hex = border_hex if border_hex is not None else T.SURFACE2
     card.setStyleSheet(
-        f"QFrame#CatMantleCard {{ background-color:{T.rgba_str(T.MANTLE, 0.80)}; "
-        f"border:1px solid {T.rgba_str(border_hex, border_alpha)}; "
+        f"QFrame#CatMantleCard {{ background-color:{T.rgba_str(T.MANTLE, 0.86 if T.IS_DARK else 0.94)}; "
+        f"border:1px solid {T.rgba_str(b_hex, border_alpha if T.IS_DARK else 0.65)}; "
         f"border-radius:{radius}px; }}"
     )
     return card
 
 
-def make_pill_tile(title: str, value_color: str = T.TEXT) -> tuple[QFrame, QLabel]:
+def make_pill_tile(title: str, value_color: str | None = None) -> tuple[QFrame, QLabel]:
     box = QFrame()
     box.setObjectName("CatPillTile")
+    v_col = value_color if value_color is not None else T.TEXT
     box.setStyleSheet(
-        f"QFrame#CatPillTile {{ background-color:{T.rgba_str(T.SURFACE0, 0.55)}; "
-        f"border:1px solid {T.rgba_str(T.OVERLAY0, 0.30)}; border-radius:6px; }}"
+        f"QFrame#CatPillTile {{ background-color:{T.rgba_str(T.SURFACE0, 0.58 if T.IS_DARK else 0.72)}; "
+        f"border:1px solid {T.rgba_str(T.OVERLAY0, 0.30 if T.IS_DARK else 0.42)}; border-radius:6px; }}"
     )
     lay = QVBoxLayout(box)
     lay.setContentsMargins(6, 4, 6, 4)
@@ -561,7 +563,7 @@ def make_pill_tile(title: str, value_color: str = T.TEXT) -> tuple[QFrame, QLabe
     t_lbl.setStyleSheet(f"color:{T.SUBTEXT0}; font-size:11px; border:none; background:transparent;")
     v_lbl = QLabel("--")
     v_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    v_lbl.setStyleSheet(f"color:{value_color}; font-size:12px; font-weight:600; border:none; background:transparent;")
+    v_lbl.setStyleSheet(f"color:{v_col}; font-size:12px; font-weight:600; border:none; background:transparent;")
     lay.addWidget(t_lbl)
     lay.addWidget(v_lbl)
     box.title_label = t_lbl  # type: ignore[attr-defined]
@@ -597,15 +599,15 @@ class ArcGaugeWidget(QWidget):
     def __init__(
         self,
         title: str,
-        start_hex: str = T.PINK,
-        end_hex: str = T.MAUVE,
+        start_hex: str | None = None,
+        end_hex: str | None = None,
         size: int = 122,
         parent=None,
     ) -> None:
         super().__init__(parent)
         self._title = title
-        self._start_hex = start_hex
-        self._end_hex = end_hex
+        self._start_hex = start_hex if start_hex is not None else T.PINK
+        self._end_hex = end_hex if end_hex is not None else T.MAUVE
         self._value = 0.0
         self._center_text = "--%"
         self._sub_text = "--"
@@ -790,8 +792,8 @@ class KittyCompanionWidget(QWidget):
         head.addEllipse(QRectF(12, 18, 40, 34))
         sil = head.united(ear_l).united(ear_r)
 
-        fur_top = "#FFD6EA" if mood == "hot" else "#FCE2F3"
-        fur_bot = "#F5A0B8" if mood == "hot" else "#EAB5DE"
+        fur_top = "#FFD6EA" if mood == "hot" else T.KITTY_TOP
+        fur_bot = "#F5A0B8" if mood == "hot" else T.KITTY_BOT
         grad = QLinearGradient(32, 12, 32, 52)
         grad.setColorAt(0.0, QColor(fur_top))
         grad.setColorAt(1.0, QColor(fur_bot))
@@ -801,7 +803,7 @@ class KittyCompanionWidget(QWidget):
 
         # Inner ears
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor("#E38BB5"))
+        p.setBrush(QColor(T.KITTY_EAR))
         ie_l = QPainterPath()
         ie_l.moveTo(17, 25)
         ie_l.quadTo(16, 15, 20, 14)
@@ -816,14 +818,15 @@ class KittyCompanionWidget(QWidget):
         p.drawPath(ie_r)
 
         # Rosy cheeks
-        p.setBrush(QColor(237, 135, 150, 155 if mood in ("happy", "hot") else 115))
+        p.setBrush(T.qcolor(T.RED, 145 if mood in ("happy", "hot") else 105))
         p.drawEllipse(QRectF(16, 36, 7, 4))
         p.drawEllipse(QRectF(41, 36, 7, 4))
 
+        eye_col = QColor(T.KITTY_EYE)
         # Eyes by mood
         if mood == "happy":
             # Joyful ^ ^ curved eyes
-            pen = QPen(QColor("#24273A"), 2.3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            pen = QPen(eye_col, 2.3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
             p.setPen(pen)
             p.setBrush(Qt.BrushStyle.NoBrush)
             for ex in (23.0, 41.0):
@@ -833,7 +836,7 @@ class KittyCompanionWidget(QWidget):
                 p.drawPath(arc)
         elif mood == "hot":
             # Flustered >< eyes + blue sweat drop
-            pen = QPen(QColor("#24273A"), 2.1, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            pen = QPen(eye_col, 2.1, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
             p.setPen(pen)
             p.drawLine(QPointF(20, 30), QPointF(26, 33))
             p.drawLine(QPointF(26, 33), QPointF(20, 36))
@@ -849,7 +852,7 @@ class KittyCompanionWidget(QWidget):
             p.drawPath(drop)
         elif self._blink or (mood == "idle" and self._phase % 16 in (6, 7)):
             # Cozy sleepy closed eyes
-            pen = QPen(QColor("#24273A"), 2.1, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            pen = QPen(eye_col, 2.1, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
             p.setPen(pen)
             p.drawLine(QPointF(19, 33), QPointF(27, 33))
             p.drawLine(QPointF(37, 33), QPointF(45, 33))
@@ -857,20 +860,20 @@ class KittyCompanionWidget(QWidget):
             # Shiny anime eyes
             for ex in (23.0, 41.0):
                 p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QColor("#24273A"))
+                p.setBrush(eye_col)
                 p.drawEllipse(QPointF(ex, 33), 4.0, 4.4)
                 p.setBrush(QColor("#FFFFFF"))
                 p.drawEllipse(QPointF(ex - 1.3, 31.3), 1.5, 1.6)
                 p.drawEllipse(QPointF(ex + 1.3, 34.6), 0.75, 0.75)
             if mood == "busy":
                 # Determined little eyebrows
-                pen = QPen(QColor("#363A4F"), 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+                pen = QPen(eye_col, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
                 p.setPen(pen)
                 p.drawLine(QPointF(19, 27), QPointF(26, 29))
                 p.drawLine(QPointF(45, 27), QPointF(38, 29))
 
         # Cute ":3" mouth
-        mpen = QPen(QColor("#363A4F"), 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        mpen = QPen(eye_col, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
         p.setPen(mpen)
         p.setBrush(Qt.BrushStyle.NoBrush)
         mp = QPainterPath()
