@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import i18n as I
 from . import theme as T
 from .telemetry import TelemetrySnapshot
 from .widgets import (
@@ -97,17 +98,17 @@ class DockModeWidget(QWidget):
         tiles_row = QHBoxLayout()
         tiles_row.setSpacing(6)
         t1, self._cpu_clks = make_pill_tile("P-Core / E-Core", T.TEXT)
-        t2, self._cpu_ctx = make_pill_tile("上下文切换", T.TEAL)
-        t3, self._cpu_irq = make_pill_tile("硬件中断", T.LAVENDER)
+        self._t_ctx, self._cpu_ctx = make_pill_tile(I.tr("dock.tile.ctx"), T.TEAL)
+        self._t_irq, self._cpu_irq = make_pill_tile(I.tr("dock.tile.irq"), T.LAVENDER)
         tiles_row.addWidget(t1)
-        tiles_row.addWidget(t2)
-        tiles_row.addWidget(t3)
+        tiles_row.addWidget(self._t_ctx)
+        tiles_row.addWidget(self._t_irq)
         cl.addLayout(tiles_row)
 
         sub_row = QHBoxLayout()
-        self._cpu_sub_lbl = QLabel("32 线程混合热力条 (粉=P核 / 蓝=E核)")
+        self._cpu_sub_lbl = QLabel(I.tr("dock.threads_init"))
         self._cpu_sub_lbl.setStyleSheet(f"color:{T.SUBTEXT0}; font-size:11px; border:none; background:transparent;")
-        self._cpu_view_btn = QPushButton("切曲线")
+        self._cpu_view_btn = QPushButton(I.tr("dock.btn.wave"))
         self._cpu_view_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._cpu_view_btn.setFixedHeight(20)
         self._cpu_view_btn.setStyleSheet(
@@ -158,11 +159,11 @@ class DockModeWidget(QWidget):
         gl.addLayout(g_hdr)
 
         vram_row = QHBoxLayout()
-        vl = QLabel("显存 VRAM")
-        vl.setStyleSheet(f"color:{T.SUBTEXT0}; font-size:11px; border:none; background:transparent;")
+        self._vram_lbl = QLabel(I.tr("dock.vram"))
+        self._vram_lbl.setStyleSheet(f"color:{T.SUBTEXT0}; font-size:11px; border:none; background:transparent;")
         self._vram_txt = QLabel("-- / -- GB")
         self._vram_txt.setStyleSheet(f"color:{T.TEXT}; font-size:11.5px; border:none; background:transparent;")
-        vram_row.addWidget(vl)
+        vram_row.addWidget(self._vram_lbl)
         vram_row.addStretch(1)
         vram_row.addWidget(self._vram_txt)
         gl.addLayout(vram_row)
@@ -172,11 +173,11 @@ class DockModeWidget(QWidget):
 
         g_tiles = QHBoxLayout()
         g_tiles.setSpacing(6)
-        gt1, self._gpu_clk = make_pill_tile("核心频率", T.TEXT)
-        gt2, self._gpu_mclk = make_pill_tile("显存频率", T.LAVENDER)
-        gt3, self._gpu_enc = make_pill_tile("编/解码", T.TEAL)
-        gt4, self._gpu_ps = make_pill_tile("性能状态", T.YELLOW)
-        for w in (gt1, gt2, gt3, gt4):
+        self._gt1, self._gpu_clk = make_pill_tile(I.tr("dock.tile.gclk"), T.TEXT)
+        self._gt2, self._gpu_mclk = make_pill_tile(I.tr("dock.tile.mclk"), T.LAVENDER)
+        self._gt3, self._gpu_enc = make_pill_tile(I.tr("dock.tile.enc"), T.TEAL)
+        self._gt4, self._gpu_ps = make_pill_tile(I.tr("dock.tile.pstate"), T.YELLOW)
+        for w in (self._gt1, self._gt2, self._gt3, self._gt4):
             g_tiles.addWidget(w)
         gl.addLayout(g_tiles)
         fl.addWidget(gpu_card)
@@ -188,11 +189,11 @@ class DockModeWidget(QWidget):
         rl.setSpacing(5)
 
         r_hdr = QHBoxLayout()
-        rt = QLabel("● 内存 & 虚拟内存")
-        rt.setStyleSheet(f"color:{T.TEAL}; font-weight:700; font-size:12px; border:none; background:transparent;")
+        self._ram_title = QLabel(I.tr("dock.ram_title"))
+        self._ram_title.setStyleSheet(f"color:{T.TEAL}; font-weight:700; font-size:12px; border:none; background:transparent;")
         self._ram_hdr = QLabel("-- / -- GB (--%)")
         self._ram_hdr.setStyleSheet(f"color:{T.TEXT}; font-weight:700; font-size:12px; border:none; background:transparent;")
-        r_hdr.addWidget(rt)
+        r_hdr.addWidget(self._ram_title)
         r_hdr.addStretch(1)
         r_hdr.addWidget(self._ram_hdr)
         rl.addLayout(r_hdr)
@@ -200,7 +201,7 @@ class DockModeWidget(QWidget):
         self._ram_bar = StackedBarWidget(height=8, radius=4.0)
         rl.addWidget(self._ram_bar)
 
-        self._ram_detail = QLabel("活跃 --G · 缓存 --G · 提交 --G · 分页 --G")
+        self._ram_detail = QLabel("--")
         self._ram_detail.setStyleSheet(f"color:{T.SUBTEXT0}; font-size:11px; border:none; background:transparent;")
         rl.addWidget(self._ram_detail)
         fl.addWidget(ram_card)
@@ -215,11 +216,11 @@ class DockModeWidget(QWidget):
         dl.setContentsMargins(10, 8, 10, 8)
         dl.setSpacing(5)
         dh = QHBoxLayout()
-        dt = QLabel("NVMe 磁盘")
-        dt.setStyleSheet(f"color:{T.YELLOW}; font-weight:700; font-size:12px; border:none; background:transparent;")
+        self._disk_title = QLabel(I.tr("dock.disk_title"))
+        self._disk_title.setStyleSheet(f"color:{T.YELLOW}; font-weight:700; font-size:12px; border:none; background:transparent;")
         self._dsk_meta = QLabel("--% · --ms")
         self._dsk_meta.setStyleSheet(f"color:{T.SUBTEXT0}; font-size:11px; border:none; background:transparent;")
-        dh.addWidget(dt)
+        dh.addWidget(self._disk_title)
         dh.addStretch(1)
         dh.addWidget(self._dsk_meta)
         dl.addLayout(dh)
@@ -260,7 +261,7 @@ class DockModeWidget(QWidget):
         self._net_chart = AreaChartWidget(height=34, auto_scale=True, show_grid=False, line_width=1.5)
         nl.addWidget(self._net_chart)
 
-        self._net_foot = QLabel("累计 --G/--G · TCP --")
+        self._net_foot = QLabel("--")
         self._net_foot.setStyleSheet(f"color:{T.SUBTEXT0}; font-size:11px; border:none; background:transparent;")
         nl.addWidget(self._net_foot)
         io_row.addWidget(net_card, 1)
@@ -293,11 +294,26 @@ class DockModeWidget(QWidget):
     def set_sort_by(self, key: str) -> None:
         self._proc_table.set_sort_by(key)
 
+    def retranslate_ui(self) -> None:
+        self._t_ctx.title_label.setText(I.tr("dock.tile.ctx"))  # type: ignore[attr-defined]
+        self._t_irq.title_label.setText(I.tr("dock.tile.irq"))  # type: ignore[attr-defined]
+        self._cpu_view_btn.setText(I.tr("dock.btn.threads") if self._show_cpu_wave else I.tr("dock.btn.wave"))
+        self._vram_lbl.setText(I.tr("dock.vram"))
+        self._gt1.title_label.setText(I.tr("dock.tile.gclk"))  # type: ignore[attr-defined]
+        self._gt2.title_label.setText(I.tr("dock.tile.mclk"))  # type: ignore[attr-defined]
+        self._gt3.title_label.setText(I.tr("dock.tile.enc"))  # type: ignore[attr-defined]
+        self._gt4.title_label.setText(I.tr("dock.tile.pstate"))  # type: ignore[attr-defined]
+        self._ram_title.setText(I.tr("dock.ram_title"))
+        self._disk_title.setText(I.tr("dock.disk_title"))
+        self._proc_table.retranslate_ui()
+        if self._last_snap is not None:
+            self.update_snapshot(self._last_snap)
+
     def _toggle_cpu_visual(self) -> None:
         self._show_cpu_wave = not self._show_cpu_wave
         self._thread_grid.setVisible(not self._show_cpu_wave)
         self._cpu_chart.setVisible(self._show_cpu_wave)
-        self._cpu_view_btn.setText("切核显条" if self._show_cpu_wave else "切曲线")
+        self._cpu_view_btn.setText(I.tr("dock.btn.threads") if self._show_cpu_wave else I.tr("dock.btn.wave"))
         if self._last_snap is not None:
             self.update_snapshot(self._last_snap)
 
@@ -329,10 +345,10 @@ class DockModeWidget(QWidget):
         self._cpu_pct.setText(f"{s.cpu_total:.0f}%")
         if s.e_core_threads > 0:
             self._cpu_clks.setText(f"{s.p_ghz:.2f}/{s.e_ghz:.2f}G")
-            self._cpu_sub_lbl.setText(f"{s.logical_threads} 线程热力条 (P均{s.p_avg:.0f}% / E均{s.e_avg:.0f}%)")
+            self._cpu_sub_lbl.setText(I.tr("dock.threads_pe", n=s.logical_threads, p=s.p_avg, e=s.e_avg))
         else:
             self._cpu_clks.setText(f"{s.cpu_ghz:.2f} GHz")
-            self._cpu_sub_lbl.setText(f"{s.logical_threads} 线程实时热力条")
+            self._cpu_sub_lbl.setText(I.tr("dock.threads_all", n=s.logical_threads))
         self._cpu_ctx.setText(f"{s.ctx_switches_k:.0f}k/s")
         self._cpu_irq.setText(f"{s.interrupts_k:.0f}k/s")
 
@@ -362,10 +378,10 @@ class DockModeWidget(QWidget):
             self._gpu_enc.setText(f"{s.dgpu_enc_pct}/{s.dgpu_dec_pct}%")
             self._gpu_ps.setText(s.dgpu_pstate or "--")
         else:
-            self._gpu_title.setText("● 集成显卡")
+            self._gpu_title.setText(I.tr("dock.igpu_title"))
             self._igpu_badge.setText("Shared")
             self._gpu_pct.setText(f"{s.igpu_util:.0f}%")
-            self._vram_txt.setText(f"共享 {s.igpu_shared_gb:.2f} GB")
+            self._vram_txt.setText(I.tr("dock.shared", gb=s.igpu_shared_gb))
 
         # RAM Card
         self._ram_hdr.setText(f"{s.ram_used_gb:.1f} / {s.ram_total_gb:.1f} GB ({s.ram_pct:.0f}%)")
@@ -375,7 +391,7 @@ class DockModeWidget(QWidget):
         mod_f = min(max(0.0, 1.0 - used_f - stby_f), s.ram_modified_gb / tot)
         self._ram_bar.set_segments([(used_f, T.TEAL), (stby_f, T.BLUE), (mod_f, T.MAUVE)])
         self._ram_detail.setText(
-            f"活跃 {s.ram_used_gb:.1f}G · 缓存 {s.ram_standby_gb:.1f}G · 提交 {s.ram_commit_gb:.1f}G · 分页 {s.swap_used_gb:.1f}G"
+            I.tr("dock.ram_detail", used=s.ram_used_gb, stby=s.ram_standby_gb, com=s.ram_commit_gb, swap=s.swap_used_gb)
         )
 
         # Disk Card
@@ -408,8 +424,8 @@ class DockModeWidget(QWidget):
             (s.hist_net_dn, T.TEAL, 0.25),
             (s.hist_net_up, T.PINK, 0.16),
         ])
-        self._net_foot.setText(f"累计 {s.net_rx_total_gb:.1f}G/{s.net_tx_total_gb:.1f}G · TCP {s.net_tcp_conns}")
+        self._net_foot.setText(I.tr("dock.net_foot", rx=s.net_rx_total_gb, tx=s.net_tx_total_gb, tcp=s.net_tcp_conns))
 
         # Process Table
-        self._proc_table.set_title(f"进程排行 ({s.proc_count} 进程 · {s.thread_count} 线程)")
+        self._proc_table.set_title(I.tr("proc.title_counts", procs=s.proc_count, threads=s.thread_count))
         self._proc_table.update_processes(s.processes)

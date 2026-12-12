@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import i18n as I
 from . import theme as T
 from .telemetry import TelemetrySnapshot
 from .widgets import (
@@ -82,7 +83,7 @@ class DrawerModeWidget(QWidget):
 
         bl.addStretch(1)
 
-        self._toggle_btn = QPushButton("收起抽屉 ▴")
+        self._toggle_btn = QPushButton(I.tr("drw.collapse"))
         self._toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._toggle_btn.setFixedHeight(23)
         self._toggle_btn.setStyleSheet(
@@ -109,14 +110,13 @@ class DrawerModeWidget(QWidget):
         # Sub-tab bar
         tbar = QHBoxLayout()
         tbar.setSpacing(6)
-        tab_names = ("全量总览", "CPU 32线程", "双显卡与散热", "进程与 I/O")
-        for idx, title in enumerate(tab_names):
-            b = make_chip_button(title, active=(idx == 0))
+        for idx in range(4):
+            b = make_chip_button(I.tr(f"drw.tab.{idx}"), active=(idx == 0))
             b.clicked.connect(lambda _=False, i=idx: self._select_tab(i))
             self._tab_btns.append(b)
             tbar.addWidget(b)
         tbar.addStretch(1)
-        self._uptime_lbl = QLabel("运行 --:--:-- · -- 进程")
+        self._uptime_lbl = QLabel("--")
         self._uptime_lbl.setStyleSheet(f"color:{T.SUBTEXT0}; font-size:11px; border:none; background:transparent;")
         tbar.addWidget(self._uptime_lbl)
         dl.addLayout(tbar)
@@ -154,6 +154,7 @@ class DrawerModeWidget(QWidget):
         lay.addLayout(top)
         lay.addWidget(val)
         lay.addWidget(sub)
+        card.title_label = tl  # type: ignore[attr-defined]
         return card, tr, val, sub
 
     def _build_tab_overview(self) -> QWidget:
@@ -164,13 +165,13 @@ class DrawerModeWidget(QWidget):
 
         grid = QGridLayout()
         grid.setSpacing(8)
-        c1, self._o_cpu_r, self._o_cpu_v, self._o_cpu_s = self._make_kpi_card("CPU", T.PINK)
-        c2, self._o_gpu_r, self._o_gpu_v, self._o_gpu_s = self._make_kpi_card("独立显卡", T.MAUVE)
-        c3, self._o_ram_r, self._o_ram_v, self._o_ram_s = self._make_kpi_card("内存 RAM", T.TEAL)
-        c4, self._o_ssd_r, self._o_ssd_v, self._o_ssd_s = self._make_kpi_card("NVMe 磁盘", T.YELLOW)
-        c5, self._o_net_r, self._o_net_v, self._o_net_s = self._make_kpi_card("网络 Wi-Fi", T.BLUE)
-        c6, self._o_sys_r, self._o_sys_v, self._o_sys_s = self._make_kpi_card("电池与系统", T.GREEN)
-        cards = (c1, c2, c3, c4, c5, c6)
+        self._c_cpu, self._o_cpu_r, self._o_cpu_v, self._o_cpu_s = self._make_kpi_card("CPU", T.PINK)
+        self._c_gpu, self._o_gpu_r, self._o_gpu_v, self._o_gpu_s = self._make_kpi_card(I.tr("drw.kpi.gpu"), T.MAUVE)
+        self._c_ram, self._o_ram_r, self._o_ram_v, self._o_ram_s = self._make_kpi_card(I.tr("drw.kpi.ram"), T.TEAL)
+        self._c_ssd, self._o_ssd_r, self._o_ssd_v, self._o_ssd_s = self._make_kpi_card(I.tr("drw.kpi.ssd"), T.YELLOW)
+        self._c_net, self._o_net_r, self._o_net_v, self._o_net_s = self._make_kpi_card(I.tr("drw.kpi.net"), T.BLUE)
+        self._c_sys, self._o_sys_r, self._o_sys_v, self._o_sys_s = self._make_kpi_card(I.tr("drw.kpi.sys"), T.GREEN)
+        cards = (self._c_cpu, self._c_gpu, self._c_ram, self._c_ssd, self._c_net, self._c_sys)
         for i, card in enumerate(cards):
             grid.addWidget(card, i // 3, i % 3)
         lay.addLayout(grid)
@@ -180,15 +181,15 @@ class DrawerModeWidget(QWidget):
         cl.setContentsMargins(10, 7, 10, 8)
         cl.setSpacing(4)
         ch = QHBoxLayout()
-        t = QLabel("同步实时负载曲线")
-        t.setStyleSheet(f"color:{T.TEXT}; font-weight:600; font-size:11.5px; border:none; background:transparent;")
+        self._o_chart_title = QLabel(I.tr("drw.chart_title"))
+        self._o_chart_title.setStyleSheet(f"color:{T.TEXT}; font-weight:600; font-size:11.5px; border:none; background:transparent;")
         leg = QLabel(
             f"<span style='color:{T.PINK}'>━ CPU</span>   "
             f"<span style='color:{T.MAUVE}'>━ GPU</span>   "
             f"<span style='color:{T.TEAL}'>━ RAM</span>"
         )
         leg.setStyleSheet("font-size:11px; border:none; background:transparent;")
-        ch.addWidget(t)
+        ch.addWidget(self._o_chart_title)
         ch.addStretch(1)
         ch.addWidget(leg)
         cl.addLayout(ch)
@@ -207,19 +208,21 @@ class DrawerModeWidget(QWidget):
         top = QHBoxLayout()
         top.setSpacing(8)
         self._c_kpis: list[QLabel] = []
-        for title, col in (("P/E 核心频率", T.PINK), ("CPU 温度", T.PEACH), ("上下文切换", T.TEAL), ("硬件中断", T.BLUE)):
+        self._c_kpi_titles: list[QLabel] = []
+        for key, col in (("drw.c.clk", T.PINK), ("drw.c.temp", T.PEACH), ("drw.c.ctx", T.TEAL), ("drw.c.irq", T.BLUE)):
             card = make_mantle_card(radius=8)
             card.setFixedHeight(52)
             cl = QVBoxLayout(card)
             cl.setContentsMargins(10, 6, 10, 6)
             cl.setSpacing(2)
-            tl = QLabel(title)
+            tl = QLabel(I.tr(key))
             tl.setStyleSheet(f"color:{T.SUBTEXT0}; font-size:11px; border:none; background:transparent;")
             vl = QLabel("--")
             vl.setStyleSheet(f"color:{col}; font-size:12.5px; font-weight:700; border:none; background:transparent;")
             cl.addWidget(tl)
             cl.addWidget(vl)
             top.addWidget(card)
+            self._c_kpi_titles.append(tl)
             self._c_kpis.append(vl)
         lay.addLayout(top)
 
@@ -228,7 +231,7 @@ class DrawerModeWidget(QWidget):
         gl = QVBoxLayout(grid_card)
         gl.setContentsMargins(10, 8, 10, 8)
         gl.setSpacing(5)
-        self._c_hdr = QLabel("全部逻辑线程实时占用 (粉=P核 / 蓝=E核)")
+        self._c_hdr = QLabel("--")
         self._c_hdr.setStyleSheet(f"color:{T.TEXT}; font-weight:600; font-size:11.5px; border:none; background:transparent;")
         gl.addWidget(self._c_hdr)
 
@@ -272,13 +275,14 @@ class DrawerModeWidget(QWidget):
         l1 = QVBoxLayout(c1)
         l1.setContentsMargins(10, 8, 10, 8)
         l1.setSpacing(4)
-        self._g_title1 = QLabel("独立显卡 · RTX")
+        self._g_title1 = QLabel(I.tr("drw.g.title1", name="GPU"))
         self._g_title1.setStyleSheet(f"color:{T.MAUVE}; font-weight:700; font-size:12px; border:none; background:transparent;")
         l1.addWidget(self._g_title1)
+        self._g_keys1: list[QLabel] = []
         self._g_rows1: list[QLabel] = []
-        for k in ("核心 / 显存控制器", "显存占用 VRAM", "核心 / 显存频率", "GPU 温度 / 功耗", "编码 / 解码引擎"):
+        for idx in range(5):
             r = QHBoxLayout()
-            kl = QLabel(k)
+            kl = QLabel(I.tr(f"drw.g.k{idx}"))
             kl.setStyleSheet(f"color:{T.SUBTEXT0}; font-size:11.5px; border:none; background:transparent;")
             vl = QLabel("--")
             vl.setStyleSheet(f"color:{T.TEXT}; font-size:11.5px; font-weight:600; border:none; background:transparent;")
@@ -286,6 +290,7 @@ class DrawerModeWidget(QWidget):
             r.addStretch(1)
             r.addWidget(vl)
             l1.addLayout(r)
+            self._g_keys1.append(kl)
             self._g_rows1.append(vl)
         row.addWidget(c1, 1)
 
@@ -294,13 +299,14 @@ class DrawerModeWidget(QWidget):
         l2 = QVBoxLayout(c2)
         l2.setContentsMargins(10, 8, 10, 8)
         l2.setSpacing(4)
-        t2 = QLabel("核显与散热供电")
-        t2.setStyleSheet(f"color:{T.BLUE}; font-weight:700; font-size:12px; border:none; background:transparent;")
-        l2.addWidget(t2)
+        self._g_title2 = QLabel(I.tr("drw.g.title2"))
+        self._g_title2.setStyleSheet(f"color:{T.BLUE}; font-weight:700; font-size:12px; border:none; background:transparent;")
+        l2.addWidget(self._g_title2)
+        self._g_keys2: list[QLabel] = []
         self._g_rows2: list[QLabel] = []
-        for k in ("集成显卡占用", "共享显存占用", "CPU 热区温度", "电池电量与状态", "性能状态 P-State"):
+        for idx in range(5):
             r = QHBoxLayout()
-            kl = QLabel(k)
+            kl = QLabel(I.tr(f"drw.g.r{idx}"))
             kl.setStyleSheet(f"color:{T.SUBTEXT0}; font-size:11.5px; border:none; background:transparent;")
             vl = QLabel("--")
             vl.setStyleSheet(f"color:{T.TEXT}; font-size:11.5px; font-weight:600; border:none; background:transparent;")
@@ -308,6 +314,7 @@ class DrawerModeWidget(QWidget):
             r.addStretch(1)
             r.addWidget(vl)
             l2.addLayout(r)
+            self._g_keys2.append(kl)
             self._g_rows2.append(vl)
         row.addWidget(c2, 1)
         lay.addLayout(row)
@@ -318,11 +325,11 @@ class DrawerModeWidget(QWidget):
         tl.setContentsMargins(10, 7, 10, 8)
         tl.setSpacing(4)
         th = QHBoxLayout()
-        tl_lbl = QLabel("实时温度曲线 (30°C – 100°C)")
-        tl_lbl.setStyleSheet(f"color:{T.TEXT}; font-weight:600; font-size:11.5px; border:none; background:transparent;")
+        self._g_temp_title = QLabel(I.tr("drw.g.temp_chart"))
+        self._g_temp_title.setStyleSheet(f"color:{T.TEXT}; font-weight:600; font-size:11.5px; border:none; background:transparent;")
         tleg = QLabel(f"<span style='color:{T.PINK}'>━ CPU °C</span>   <span style='color:{T.MAUVE}'>━ GPU °C</span>")
         tleg.setStyleSheet("font-size:11px; border:none; background:transparent;")
-        th.addWidget(tl_lbl)
+        th.addWidget(self._g_temp_title)
         th.addStretch(1)
         th.addWidget(tleg)
         tl.addLayout(th)
@@ -341,7 +348,7 @@ class DrawerModeWidget(QWidget):
         pl = QVBoxLayout(pc)
         pl.setContentsMargins(10, 7, 10, 8)
         self._proc_table = ProcessTableWidget(max_rows=6, show_pid=True)
-        self._proc_table.set_title("高占用进程实时排行 (Top 6)")
+        self._proc_table.set_title(I.tr("drw.p.top6"))
         self._proc_table.sort_changed.connect(self.sort_changed.emit)
         pl.addWidget(self._proc_table)
         lay.addWidget(pc)
@@ -353,9 +360,9 @@ class DrawerModeWidget(QWidget):
         dl = QVBoxLayout(dc)
         dl.setContentsMargins(10, 7, 10, 8)
         dl.setSpacing(4)
-        dt = QLabel("磁盘分区与 I/O")
-        dt.setStyleSheet(f"color:{T.YELLOW}; font-weight:700; font-size:11.5px; border:none; background:transparent;")
-        dl.addWidget(dt)
+        self._p_disk_title = QLabel(I.tr("drw.p.disk_t"))
+        self._p_disk_title.setStyleSheet(f"color:{T.YELLOW}; font-weight:700; font-size:11.5px; border:none; background:transparent;")
+        dl.addWidget(self._p_disk_title)
         self._p_disk_l1 = QLabel("--")
         self._p_disk_l2 = QLabel("--")
         for lbl in (self._p_disk_l1, self._p_disk_l2):
@@ -367,9 +374,9 @@ class DrawerModeWidget(QWidget):
         nl = QVBoxLayout(nc)
         nl.setContentsMargins(10, 7, 10, 8)
         nl.setSpacing(4)
-        nt = QLabel("网络与套接字")
-        nt.setStyleSheet(f"color:{T.BLUE}; font-weight:700; font-size:11.5px; border:none; background:transparent;")
-        nl.addWidget(nt)
+        self._p_net_title = QLabel(I.tr("drw.p.net_t"))
+        self._p_net_title.setStyleSheet(f"color:{T.BLUE}; font-weight:700; font-size:11.5px; border:none; background:transparent;")
+        nl.addWidget(self._p_net_title)
         self._p_net_l1 = QLabel("--")
         self._p_net_l2 = QLabel("--")
         for lbl in (self._p_net_l1, self._p_net_l2):
@@ -386,12 +393,37 @@ class DrawerModeWidget(QWidget):
     def is_drawer_open(self) -> bool:
         return self._drawer_open
 
+    def retranslate_ui(self) -> None:
+        self._toggle_btn.setText(I.tr("drw.collapse") if self._drawer_open else I.tr("drw.expand"))
+        for idx, b in enumerate(self._tab_btns):
+            b.setText(I.tr(f"drw.tab.{idx}"))
+        self._c_gpu.title_label.setText(I.tr("drw.kpi.gpu"))  # type: ignore[attr-defined]
+        self._c_ram.title_label.setText(I.tr("drw.kpi.ram"))  # type: ignore[attr-defined]
+        self._c_ssd.title_label.setText(I.tr("drw.kpi.ssd"))  # type: ignore[attr-defined]
+        self._c_net.title_label.setText(I.tr("drw.kpi.net"))  # type: ignore[attr-defined]
+        self._c_sys.title_label.setText(I.tr("drw.kpi.sys"))  # type: ignore[attr-defined]
+        self._o_chart_title.setText(I.tr("drw.chart_title"))
+        for key, lbl in zip(("drw.c.clk", "drw.c.temp", "drw.c.ctx", "drw.c.irq"), self._c_kpi_titles):
+            lbl.setText(I.tr(key))
+        for idx, lbl in enumerate(self._g_keys1):
+            lbl.setText(I.tr(f"drw.g.k{idx}"))
+        self._g_title2.setText(I.tr("drw.g.title2"))
+        for idx, lbl in enumerate(self._g_keys2):
+            lbl.setText(I.tr(f"drw.g.r{idx}"))
+        self._g_temp_title.setText(I.tr("drw.g.temp_chart"))
+        self._proc_table.retranslate_ui()
+        self._proc_table.set_title(I.tr("drw.p.top6"))
+        self._p_disk_title.setText(I.tr("drw.p.disk_t"))
+        self._p_net_title.setText(I.tr("drw.p.net_t"))
+        if self._last_snap is not None:
+            self.update_snapshot(self._last_snap)
+
     def set_drawer_open(self, opened: bool) -> None:
         if self._drawer_open == opened:
             return
         self._drawer_open = opened
         self._drawer_body.setVisible(opened)
-        self._toggle_btn.setText("收起抽屉 ▴" if opened else "展开抽屉 ▾")
+        self._toggle_btn.setText(I.tr("drw.collapse") if opened else I.tr("drw.expand"))
         if opened and self._last_snap is not None:
             self.update_snapshot(self._last_snap)
         self.layout_size_changed.emit()
@@ -438,7 +470,7 @@ class DrawerModeWidget(QWidget):
             return
 
         self._uptime_lbl.setText(
-            f"{s.hostname} · 运行 {T.format_uptime(s.uptime_sec)} · {s.proc_count} 进程 · {s.thread_count} 线程"
+            I.tr("drw.uptime", host=s.hostname, up=T.format_uptime(s.uptime_sec), procs=s.proc_count, threads=s.thread_count)
         )
         pwr_s = f"{s.dgpu_power_w:.0f}W" if s.dgpu_power_w is not None else "--W"
         tab_idx = self._stack.currentIndex()
@@ -463,7 +495,7 @@ class DrawerModeWidget(QWidget):
 
             self._o_ram_r.setText(f"{s.ram_pct:.0f}%")
             self._o_ram_v.setText(f"{s.ram_used_gb:.1f}/{s.ram_total_gb:.1f}G")
-            self._o_ram_s.setText(f"缓存 {s.ram_standby_gb:.1f}G · 提交 {s.ram_commit_gb:.1f}G")
+            self._o_ram_s.setText(I.tr("drw.ram_sub", stby=s.ram_standby_gb, com=s.ram_commit_gb))
 
             self._o_ssd_r.setText(f"{s.disk_active_pct:.0f}%")
             self._o_ssd_v.setText(T.format_disk_rate(s.disk_read_bps + s.disk_write_bps))
@@ -473,9 +505,9 @@ class DrawerModeWidget(QWidget):
             self._o_net_v.setText(f"↓{T.format_net_rate(s.net_down_bps)}")
             self._o_net_s.setText(f"↑{T.format_net_rate(s.net_up_bps)} · TCP {s.net_tcp_conns}")
 
-            self._o_sys_r.setText("AC" if s.battery.ac_online else "电池")
-            self._o_sys_v.setText(f"{s.battery.percent:.0f}%" if s.battery.present else f"{s.proc_count} 进程")
-            self._o_sys_s.setText(f"句柄 {s.handle_count_k:.1f}k · 线程 {s.thread_count}")
+            self._o_sys_r.setText("AC" if s.battery.ac_online else I.tr("drw.bat"))
+            self._o_sys_v.setText(f"{s.battery.percent:.0f}%" if s.battery.present else I.tr("drw.procs_unit", n=s.proc_count))
+            self._o_sys_s.setText(I.tr("drw.sys_sub", h=s.handle_count_k, t=s.thread_count))
 
             self._o_chart.set_series([
                 (s.hist_cpu, T.PINK, 0.22),
@@ -489,8 +521,8 @@ class DrawerModeWidget(QWidget):
             self._c_kpis[2].setText(f"{s.ctx_switches_k:.1f} k/s")
             self._c_kpis[3].setText(f"{s.interrupts_k:.1f} k/s")
             self._c_hdr.setText(
-                f"{s.cpu_short} · {s.logical_threads} 线程 (P核均 {s.p_avg:.0f}% / E核均 {s.e_avg:.0f}%)"
-                if s.e_core_threads else f"{s.cpu_short} · {s.logical_threads} 线程实时占用"
+                I.tr("drw.c.hdr_pe", cpu=s.cpu_short, n=s.logical_threads, p=s.p_avg, e=s.e_avg)
+                if s.e_core_threads else I.tr("drw.c.hdr_all", cpu=s.cpu_short, n=s.logical_threads)
             )
             for i, (lbl, bar, pct_l) in enumerate(self._thread_rows):
                 if i < len(s.per_thread):
@@ -507,7 +539,7 @@ class DrawerModeWidget(QWidget):
             self._thread_styled = True
         elif tab_idx == 2:
             # Tab 3: Dual GPU & Thermal
-            self._g_title1.setText(f"独立显卡 · {s.dgpu_short}")
+            self._g_title1.setText(I.tr("drw.g.title1", name=s.dgpu_short))
             self._g_rows1[0].setText(f"{s.dgpu_util:.0f}% / {s.dgpu_mem_ctrl:.0f}%")
             self._g_rows1[1].setText(f"{s.dgpu_vram_used_gb:.2f} / {s.dgpu_vram_total_gb:.2f} GB")
             self._g_rows1[2].setText(f"{s.dgpu_clock_mhz} / {s.dgpu_mem_clock_mhz} MHz")
@@ -518,10 +550,10 @@ class DrawerModeWidget(QWidget):
             self._g_rows2[1].setText(f"{s.igpu_shared_gb:.2f} GB")
             self._g_rows2[2].setText(f"{s.cpu_temp_c:.1f}°C" if s.cpu_temp_c is not None else "N/A")
             if s.battery.present:
-                st = "交流供电" if s.battery.ac_online else f"放电 {s.battery.rate_w:.1f}W"
+                st = I.tr("drw.g.ac") if s.battery.ac_online else I.tr("drw.g.disch", w=s.battery.rate_w)
                 self._g_rows2[3].setText(f"{s.battery.percent:.0f}% ({st})")
             else:
-                self._g_rows2[3].setText("台式机 / 无电池")
+                self._g_rows2[3].setText(I.tr("drw.g.nobat"))
             self._g_rows2[4].setText(s.dgpu_pstate or "N/A")
 
             self._temp_chart.set_series([
@@ -532,16 +564,23 @@ class DrawerModeWidget(QWidget):
             # Tab 4: Procs & I/O
             self._proc_table.update_processes(s.processes)
             parts_s = "  |  ".join(f"{p.mount} {p.used_gb:.0f}/{p.total_gb:.0f}G ({p.percent:.0f}%)" for p in s.partitions[:3])
-            self._p_disk_l1.setText(parts_s or "无可用分区")
+            self._p_disk_l1.setText(parts_s or I.tr("drw.p.nopart"))
             self._p_disk_l2.setText(
-                f"活跃 {s.disk_active_pct:.0f}% · R {T.format_disk_rate(s.disk_read_bps)} ({s.disk_read_iops} IOPS) · "
-                f"W {T.format_disk_rate(s.disk_write_bps)} ({s.disk_write_iops} IOPS) · {s.disk_latency_ms:.1f}ms"
+                I.tr(
+                    "drw.p.disk_io",
+                    act=s.disk_active_pct,
+                    r=T.format_disk_rate(s.disk_read_bps),
+                    ri=s.disk_read_iops,
+                    w=T.format_disk_rate(s.disk_write_bps),
+                    wi=s.disk_write_iops,
+                    lat=s.disk_latency_ms,
+                )
             )
             self._p_net_l1.setText(
                 f"{s.net_iface} ({s.net_link_mbps}Mbps) · ↓{T.format_net_rate(s.net_down_bps)} ↑{T.format_net_rate(s.net_up_bps)}"
             )
             self._p_net_l2.setText(
-                f"累计 ↓{s.net_rx_total_gb:.2f}G ↑{s.net_tx_total_gb:.2f}G · TCP {s.net_tcp_conns} / UDP {s.net_udp_conns} · Ping {s.net_ping_ms:.0f}ms"
+                I.tr("drw.p.net_tot_ping", rx=s.net_rx_total_gb, tx=s.net_tx_total_gb, tcp=s.net_tcp_conns, udp=s.net_udp_conns, ping=s.net_ping_ms)
                 if s.net_ping_ms is not None
-                else f"累计 ↓{s.net_rx_total_gb:.2f}G ↑{s.net_tx_total_gb:.2f}G · TCP {s.net_tcp_conns} / UDP {s.net_udp_conns}"
+                else I.tr("drw.p.net_tot", rx=s.net_rx_total_gb, tx=s.net_tx_total_gb, tcp=s.net_tcp_conns, udp=s.net_udp_conns)
             )

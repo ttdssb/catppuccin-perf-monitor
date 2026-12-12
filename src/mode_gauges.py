@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import i18n as I
 from . import theme as T
 from .telemetry import TelemetrySnapshot
 from .widgets import (
@@ -25,6 +26,7 @@ class GaugesModeWidget(QWidget):
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
+        self._last_snap: TelemetrySnapshot | None = None
 
         root = QVBoxLayout(self)
         root.setContentsMargins(10, 4, 10, 10)
@@ -51,8 +53,8 @@ class GaugesModeWidget(QWidget):
         wl.setSpacing(4)
 
         wh = QHBoxLayout()
-        wt = QLabel("实时核心趋势")
-        wt.setStyleSheet(f"color:{T.TEXT}; font-weight:700; font-size:12px; border:none; background:transparent;")
+        self._wave_title = QLabel(I.tr("gauges.trend"))
+        self._wave_title.setStyleSheet(f"color:{T.TEXT}; font-weight:700; font-size:12px; border:none; background:transparent;")
         self._wave_meta = QLabel("P:--G E:--G · CTX --k/s · IRQ --k/s")
         self._wave_meta.setStyleSheet(f"color:{T.SUBTEXT0}; font-size:11px; border:none; background:transparent;")
         wleg = QLabel(
@@ -61,7 +63,7 @@ class GaugesModeWidget(QWidget):
             f"<span style='color:{T.TEAL}'>━ RAM</span>"
         )
         wleg.setStyleSheet("font-size:11px; border:none; background:transparent;")
-        wh.addWidget(wt)
+        wh.addWidget(self._wave_title)
         wh.addWidget(self._wave_meta)
         wh.addStretch(1)
         wh.addWidget(wleg)
@@ -80,16 +82,16 @@ class GaugesModeWidget(QWidget):
         pdl = QVBoxLayout(p_dsk)
         pdl.setContentsMargins(10, 7, 10, 8)
         pdl.setSpacing(4)
-        pdt = QLabel("● NVMe 磁盘")
-        pdt.setStyleSheet(f"color:{T.YELLOW}; font-weight:700; font-size:11.5px; border:none; background:transparent;")
+        self._dsk_title = QLabel(I.tr("gauges.disk"))
+        self._dsk_title.setStyleSheet(f"color:{T.YELLOW}; font-weight:700; font-size:11.5px; border:none; background:transparent;")
         self._dsk_rw = QLabel("R -- · W --")
         self._dsk_rw.setStyleSheet(f"color:{T.TEXT}; font-weight:600; font-size:11.5px; border:none; background:transparent;")
-        self._dsk_sub = QLabel("活跃 --% · 延迟 --ms · IOPS --")
+        self._dsk_sub = QLabel("--")
         self._dsk_sub.setStyleSheet(f"color:{T.SUBTEXT0}; font-size:11px; border:none; background:transparent;")
         self._dsk_part_lbl = QLabel("C: --%  D: --%")
         self._dsk_part_lbl.setStyleSheet(f"color:{T.SUBTEXT1}; font-size:11px; border:none; background:transparent;")
         self._dsk_bar = StackedBarWidget(height=5, radius=2.5)
-        for w in (pdt, self._dsk_rw, self._dsk_sub, self._dsk_part_lbl, self._dsk_bar):
+        for w in (self._dsk_title, self._dsk_rw, self._dsk_sub, self._dsk_part_lbl, self._dsk_bar):
             pdl.addWidget(w)
         pods.addWidget(p_dsk, 1)
 
@@ -98,13 +100,13 @@ class GaugesModeWidget(QWidget):
         pnl = QVBoxLayout(p_net)
         pnl.setContentsMargins(10, 7, 10, 8)
         pnl.setSpacing(4)
-        self._net_title = QLabel("● 网络接口")
+        self._net_title = QLabel("● Network")
         self._net_title.setStyleSheet(f"color:{T.BLUE}; font-weight:700; font-size:11.5px; border:none; background:transparent;")
         self._net_spd = QLabel("↓--  ↑--")
         self._net_spd.setStyleSheet(f"color:{T.TEXT}; font-weight:600; font-size:11.5px; border:none; background:transparent;")
         self._net_sub = QLabel("Ping --ms · TCP --")
         self._net_sub.setStyleSheet(f"color:{T.SUBTEXT0}; font-size:11px; border:none; background:transparent;")
-        self._net_tot = QLabel("累计 ↓--G ↑--G")
+        self._net_tot = QLabel("--")
         self._net_tot.setStyleSheet(f"color:{T.SUBTEXT1}; font-size:11px; border:none; background:transparent;")
         self._net_spark = AreaChartWidget(height=18, auto_scale=True, show_grid=False, line_width=1.4)
         for w in (self._net_title, self._net_spd, self._net_sub, self._net_tot, self._net_spark):
@@ -116,7 +118,7 @@ class GaugesModeWidget(QWidget):
         psl = QVBoxLayout(p_sys)
         psl.setContentsMargins(10, 7, 10, 8)
         psl.setSpacing(3)
-        self._sys_title = QLabel("● Top 3 热点进程")
+        self._sys_title = QLabel(I.tr("gauges.top3"))
         self._sys_title.setStyleSheet(f"color:{T.GREEN}; font-weight:700; font-size:11.5px; border:none; background:transparent;")
         psl.addWidget(self._sys_title)
         self._top_rows: list[QLabel] = []
@@ -126,14 +128,22 @@ class GaugesModeWidget(QWidget):
             lbl.setStyleSheet(f"color:{col}; font-size:11px; border:none; background:transparent;")
             psl.addWidget(lbl)
             self._top_rows.append(lbl)
-        self._sys_foot = QLabel("运行 --:--:-- · -- 进程")
+        self._sys_foot = QLabel("--")
         self._sys_foot.setStyleSheet(f"color:{T.SUBTEXT0}; font-size:11px; border:none; background:transparent;")
         psl.addWidget(self._sys_foot)
         pods.addWidget(p_sys, 1)
 
         root.addLayout(pods)
 
+    def retranslate_ui(self) -> None:
+        self._wave_title.setText(I.tr("gauges.trend"))
+        self._dsk_title.setText(I.tr("gauges.disk"))
+        self._sys_title.setText(I.tr("gauges.top3"))
+        if self._last_snap is not None:
+            self.update_snapshot(self._last_snap)
+
     def update_snapshot(self, s: TelemetrySnapshot) -> None:
+        self._last_snap = s
         c_t = f"{s.cpu_temp_c:.0f}°C" if s.cpu_temp_c is not None else "--°C"
         g_t = f"{s.dgpu_temp_c:.0f}°C" if s.dgpu_temp_c is not None else "--°C"
 
@@ -154,7 +164,7 @@ class GaugesModeWidget(QWidget):
             gpu_pct,
             f"{gpu_pct:.0f}%",
             g_t if s.dgpu_available else "iGPU",
-            f"{pwr_s} · {s.dgpu_clock_mhz}M" if s.dgpu_available else f"共享 {s.igpu_shared_gb:.1f}G",
+            f"{pwr_s} · {s.dgpu_clock_mhz}M" if s.dgpu_available else I.tr("gauges.shared", gb=s.igpu_shared_gb),
             alert_hex=gpu_alert,
         )
 
@@ -171,7 +181,7 @@ class GaugesModeWidget(QWidget):
             s.ram_pct,
             f"{s.ram_pct:.0f}%",
             f"{s.ram_used_gb:.1f}/{s.ram_total_gb:.0f}G",
-            f"缓存 {s.ram_standby_gb:.1f}G · 提交 {s.ram_commit_gb:.0f}G",
+            I.tr("gauges.ram_foot", stby=s.ram_standby_gb, com=s.ram_commit_gb),
             alert_hex=T.PEACH if s.ram_pct >= 88 else None,
         )
 
@@ -190,7 +200,7 @@ class GaugesModeWidget(QWidget):
             f"<span style='color:{T.GREEN}'>R {T.format_disk_rate(s.disk_read_bps)}</span>"
             f"  <span style='color:{T.PEACH}'>W {T.format_disk_rate(s.disk_write_bps)}</span>"
         )
-        self._dsk_sub.setText(f"活跃 {s.disk_active_pct:.0f}% · {s.disk_latency_ms:.1f}ms · {s.disk_read_iops + s.disk_write_iops} IOPS")
+        self._dsk_sub.setText(I.tr("gauges.disk_sub", act=s.disk_active_pct, lat=s.disk_latency_ms, iops=s.disk_read_iops + s.disk_write_iops))
         self._dsk_part_lbl.setText("  ".join(f"{p.mount}{p.percent:.0f}%" for p in s.partitions[:3]) or "--")
         top_part_pct = (s.partitions[0].percent / 100.0) if s.partitions else 0.0
         self._dsk_bar.set_segments([(top_part_pct, T.BLUE)])
@@ -203,7 +213,7 @@ class GaugesModeWidget(QWidget):
         )
         ping_s = f"{s.net_ping_ms:.0f}ms" if s.net_ping_ms is not None else "--ms"
         self._net_sub.setText(f"Ping {ping_s} · TCP {s.net_tcp_conns}")
-        self._net_tot.setText(f"累计 ↓{s.net_rx_total_gb:.1f}G ↑{s.net_tx_total_gb:.1f}G")
+        self._net_tot.setText(I.tr("gauges.net_tot", rx=s.net_rx_total_gb, tx=s.net_tx_total_gb))
         self._net_spark.set_series([(s.hist_net_dn, T.TEAL, 0.25), (s.hist_net_up, T.PINK, 0.14)])
 
         # Pod 3: Top 3 Processes
@@ -215,4 +225,4 @@ class GaugesModeWidget(QWidget):
                 lbl.setText(f"{nm:<13} {pr.cpu_pct:4.1f}%  {pr.mem_gb:.1f}G")
             else:
                 lbl.setText("--")
-        self._sys_foot.setText(f"运行 {T.format_uptime(s.uptime_sec)} · {s.proc_count} 进程")
+        self._sys_foot.setText(I.tr("gauges.foot", up=T.format_uptime(s.uptime_sec), procs=s.proc_count))

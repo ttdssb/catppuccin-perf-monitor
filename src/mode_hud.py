@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import i18n as I
 from . import theme as T
 from .telemetry import TelemetrySnapshot
 from .widgets import AreaChartWidget, StackedBarWidget
@@ -61,7 +62,7 @@ class HudModeWidget(QWidget):
         )
         self._hdr_tag = QLabel("RT-HUD")
         self._hdr_tag.setStyleSheet(f"color:{T.SUBTEXT0}; font-size:11px; border:none; background:transparent;")
-        self._orient_btn_v = self._make_orient_btn("切横条")
+        self._orient_btn_v = self._make_orient_btn(I.tr("hud.to_horiz"))
         hl.addWidget(self._status_pill)
         hl.addWidget(self._hdr_tag)
         hl.addStretch(1)
@@ -131,7 +132,7 @@ class HudModeWidget(QWidget):
         rt.setStyleSheet(f"color:{T.TEAL}; font-weight:700; font-size:11px; border:none; background:transparent;")
         self._v_ram = QLabel("--/--G (--%)")
         self._v_ram.setStyleSheet(f"color:{T.TEXT}; font-weight:700; font-size:11.5px; border:none; background:transparent;")
-        self._v_ram2 = QLabel("缓存 --G · 提交 --G")
+        self._v_ram2 = QLabel("--")
         self._v_ram2.setStyleSheet(f"color:{T.SUBTEXT0}; font-size:10.5px; border:none; background:transparent;")
         for w in (rt, self._v_ram, self._v_ram2):
             rfl.addWidget(w)
@@ -196,7 +197,7 @@ class HudModeWidget(QWidget):
             lbl.setStyleSheet("border:none; background:transparent; font-size:12px;")
             hbl.addWidget(lbl)
         hbl.addStretch(1)
-        self._orient_btn_h = self._make_orient_btn("切竖版")
+        self._orient_btn_h = self._make_orient_btn(I.tr("hud.to_vert"))
         hbl.addWidget(self._orient_btn_h)
         self._horiz_box.setVisible(False)
         root.addWidget(self._horiz_box)
@@ -238,6 +239,12 @@ class HudModeWidget(QWidget):
         if self._last_snap is not None:
             self.update_snapshot(self._last_snap)
         self.layout_size_changed.emit()
+
+    def retranslate_ui(self) -> None:
+        self._orient_btn_v.setText(I.tr("hud.to_horiz"))
+        self._orient_btn_h.setText(I.tr("hud.to_vert"))
+        if self._last_snap is not None:
+            self.update_snapshot(self._last_snap)
 
     def toggle_horizontal(self) -> None:
         self.set_horizontal(not self._horizontal)
@@ -312,12 +319,12 @@ class HudModeWidget(QWidget):
         self._v_vram.setText(
             f"VRAM {s.dgpu_vram_used_gb:.1f}/{s.dgpu_vram_total_gb:.0f}G · Enc/Dec {s.dgpu_enc_pct}/{s.dgpu_dec_pct}% · {s.dgpu_pstate or '--'}"
             if s.dgpu_available
-            else f"共享显存 {s.igpu_shared_gb:.2f} GB"
+            else I.tr("hud.shared", gb=s.igpu_shared_gb)
         )
 
         # RAM & I/O
         self._v_ram.setText(f"{s.ram_used_gb:.1f}/{s.ram_total_gb:.0f}G ({s.ram_pct:.0f}%)")
-        self._v_ram2.setText(f"缓存 {s.ram_standby_gb:.1f}G · 提交 {s.ram_commit_gb:.0f}G")
+        self._v_ram2.setText(I.tr("hud.ram2", stby=s.ram_standby_gb, com=s.ram_commit_gb))
         self._v_net.setText(f"↓{T.format_net_rate(s.net_down_bps)} · {ping_s}")
         self._v_ssd.setText(f"SSD {T.format_disk_rate(s.disk_read_bps + s.disk_write_bps)} · {s.disk_latency_ms:.1f}ms")
 

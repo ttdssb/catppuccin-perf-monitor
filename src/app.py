@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
     QWidgetAction,
 )
 
+from . import i18n as I
 from . import theme as T
 from .mode_dock import DockModeWidget
 from .mode_drawer import DrawerModeWidget
@@ -46,14 +47,6 @@ from .widgets import HybridThreadGridWidget, KittyCompanionWidget
 from .win_native import apply_win11_native_frame, set_click_through, set_window_topmost
 
 MODES = ("dock", "orbital", "drawer", "gauges", "hud", "island")
-MODE_LABELS = {
-    "dock": "A 侧栏",
-    "orbital": "B 太空站",
-    "drawer": "C 状态条",
-    "gauges": "D 仪表盘",
-    "hud": "E 战术HUD",
-    "island": "F 灵动岛",
-}
 MODE_SHORT_LABELS = {
     "dock": "A",
     "orbital": "B",
@@ -62,14 +55,14 @@ MODE_SHORT_LABELS = {
     "hud": "E",
     "island": "F",
 }
-MODE_MENU_DESCRIPTIONS = {
-    "dock": "1 · 方案 A · Macchiato 全能侧栏",
-    "orbital": "2 · 方案 B · 太空站像素终端台",
-    "drawer": "3 · 方案 C · VS Code 状态条 + 抽屉",
-    "gauges": "4 · 方案 D · 霓虹环形仪表舱",
-    "hud": "5 · 方案 E · 游戏战术角标 HUD",
-    "island": "6 · 方案 F · 萌猫灵动岛",
-}
+
+
+def mode_label(mode: str) -> str:
+    return I.tr(f"mode.{mode}")
+
+
+def mode_menu_desc(mode: str) -> str:
+    return I.tr(f"mode.menu.{mode}")
 
 CONFIG_PATH = Path(__file__).resolve().parent.parent / "config.json"
 ICON_PATH = Path(__file__).resolve().parent.parent / "assets" / "perflite_cat.ico"
@@ -115,11 +108,13 @@ def create_cat_tray_icon() -> QIcon:
 
 
 class PerfMonitorWindow(QWidget):
-    """Frameless translucent Catppuccin floating performance monitor with 3 switchable UI modes."""
+    """Frameless native Windows 11 Catppuccin floating performance monitor with 6 switchable UI modes."""
 
-    def __init__(self, initial_mode: str | None = None) -> None:
+    def __init__(self, initial_mode: str | None = None, initial_lang: str | None = None) -> None:
         super().__init__()
         self._cfg = self._load_config()
+        lang_choice = initial_lang if initial_lang in ("zh", "en") else str(self._cfg.get("lang", "zh"))
+        self._lang: str = I.set_lang(lang_choice)
         self._mode: str = initial_mode if initial_mode in MODES else self._cfg.get("mode", "dock")
         self._alpha: float = float(self._cfg.get("alpha", 0.92))
         self._topmost: bool = bool(self._cfg.get("topmost", True))
@@ -180,6 +175,7 @@ class PerfMonitorWindow(QWidget):
     def _save_config(self) -> None:
         data = {
             "mode": self._mode,
+            "lang": self._lang,
             "alpha": round(self._alpha, 2),
             "topmost": self._topmost,
             "interval_ms": self._interval_ms,
@@ -246,7 +242,7 @@ class PerfMonitorWindow(QWidget):
 
         # One-click Cycle Switcher Button + Adaptive Mode Selector (Dropdown on narrow / Pills on wide)
         self._cycle_btn = QPushButton("⇄")
-        self._cycle_btn.setToolTip("一键循环切换 6 套 UI (Ctrl+Tab)")
+        self._cycle_btn.setToolTip(I.tr("tip.cycle"))
         self._cycle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._cycle_btn.setFixedSize(26, 22)
         self._cycle_btn.setStyleSheet(
@@ -258,8 +254,8 @@ class PerfMonitorWindow(QWidget):
         tl.addWidget(self._cycle_btn)
 
         # Compact Dropdown Picker (shown on narrow modes so 340px-486px never clips!)
-        self._mode_menu_btn = QPushButton("A 侧栏 ▾")
-        self._mode_menu_btn.setToolTip("选择 UI 风格 (快捷键 1-6)")
+        self._mode_menu_btn = QPushButton(f"{mode_label(self._mode)} ▾")
+        self._mode_menu_btn.setToolTip(I.tr("tip.mode_menu"))
         self._mode_menu_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._mode_menu_btn.setFixedHeight(22)
         self._mode_menu_btn.setStyleSheet(
@@ -282,8 +278,8 @@ class PerfMonitorWindow(QWidget):
             tl.addWidget(b)
 
         # Mode A Mini-Strip quick toggle
-        self._dock_mini_btn = QPushButton("微条")
-        self._dock_mini_btn.setToolTip("折叠/展开侧栏微条 (快捷键 M)")
+        self._dock_mini_btn = QPushButton(I.tr("btn.mini"))
+        self._dock_mini_btn.setToolTip(I.tr("tip.mini"))
         self._dock_mini_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._dock_mini_btn.setFixedHeight(22)
         self._dock_mini_btn.setStyleSheet(
@@ -294,11 +290,24 @@ class PerfMonitorWindow(QWidget):
         self._dock_mini_btn.clicked.connect(self._toggle_dock_mini)
         tl.addWidget(self._dock_mini_btn)
 
+        # Quick 1-click EN/中 Language Toggle
+        self._lang_btn = QPushButton(I.tr("btn.lang"))
+        self._lang_btn.setToolTip(I.tr("tip.lang"))
+        self._lang_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._lang_btn.setFixedSize(26, 22)
+        self._lang_btn.setStyleSheet(
+            f"QPushButton {{ background:{T.rgba_str(T.TEAL, 0.16)}; color:{T.TEAL}; "
+            f"border:1px solid {T.rgba_str(T.TEAL, 0.45)}; border-radius:5px; font-weight:700; font-size:10.5px; }}"
+            f"QPushButton:hover {{ background:{T.TEAL}; color:{T.CRUST}; }}"
+        )
+        self._lang_btn.clicked.connect(self.toggle_language)
+        tl.addWidget(self._lang_btn)
+
         # Pin / Settings / Minimize to Tray / Close
-        self._pin_btn = self._make_icon_btn("📌", "置顶开关 (快捷键 T)", self._toggle_topmost)
-        self._cfg_btn = self._make_icon_btn("⚙", "透明度、采样与穿透设置", self._open_settings_menu)
-        self._hide_btn = self._make_icon_btn("—", "隐藏到系统托盘 (Esc)", self.hide)
-        self._close_btn = self._make_icon_btn("×", "退出程序", self._quit_app, danger=True)
+        self._pin_btn = self._make_icon_btn("📌", I.tr("tip.pin"), self._toggle_topmost)
+        self._cfg_btn = self._make_icon_btn("⚙", I.tr("tip.settings"), self._open_settings_menu)
+        self._hide_btn = self._make_icon_btn("—", I.tr("tip.hide"), self.hide)
+        self._close_btn = self._make_icon_btn("×", I.tr("tip.close"), self._quit_app, danger=True)
         for btn in (self._pin_btn, self._cfg_btn, self._hide_btn, self._close_btn):
             tl.addWidget(btn)
 
@@ -363,6 +372,7 @@ class PerfMonitorWindow(QWidget):
         for idx, mode in enumerate(MODES, start=1):
             QShortcut(QKeySequence(str(idx)), self, activated=lambda m=mode: self.set_mode(m))
         QShortcut(QKeySequence("M"), self, activated=self._toggle_collapse_current)
+        QShortcut(QKeySequence("L"), self, activated=self.toggle_language)
         QShortcut(QKeySequence("T"), self, activated=self._toggle_topmost)
         QShortcut(QKeySequence("Space"), self, activated=self._toggle_pause)
         QShortcut(QKeySequence("Escape"), self, activated=self.hide)
@@ -370,12 +380,63 @@ class PerfMonitorWindow(QWidget):
     def _open_mode_picker_menu(self) -> None:
         menu = QMenu(self)
         for m in MODES:
-            a = QAction(MODE_MENU_DESCRIPTIONS[m], menu)
+            a = QAction(mode_menu_desc(m), menu)
             a.setCheckable(True)
             a.setChecked(m == self._mode)
             a.triggered.connect(lambda _=False, mode=m: self.set_mode(mode))
             menu.addAction(a)
         menu.exec(self._mode_menu_btn.mapToGlobal(QPoint(0, self._mode_menu_btn.height() + 4)))
+
+    # ------------------------------------------------------------------
+    # Live Language Switching (Chinese <-> English)
+    # ------------------------------------------------------------------
+    def toggle_language(self) -> None:
+        self.set_language("en" if self._lang == "zh" else "zh")
+
+    def set_language(self, lang: str) -> None:
+        new_lang = I.set_lang(lang)
+        self._lang = new_lang
+        self._retranslate_all()
+        self._save_config()
+
+    def _retranslate_all(self) -> None:
+        self._cycle_btn.setToolTip(I.tr("tip.cycle"))
+        self._mode_menu_btn.setToolTip(I.tr("tip.mode_menu"))
+        self._dock_mini_btn.setToolTip(I.tr("tip.mini"))
+        self._lang_btn.setText(I.tr("btn.lang"))
+        self._lang_btn.setToolTip(I.tr("tip.lang"))
+        self._pin_btn.setToolTip(I.tr("tip.pin"))
+        self._cfg_btn.setToolTip(I.tr("tip.settings"))
+        self._hide_btn.setToolTip(I.tr("tip.hide"))
+        self._close_btn.setToolTip(I.tr("tip.close"))
+        self._title_lbl.setText(I.tr("title.paused") if self._paused else "PerfLite")
+
+        # Retranslate tray actions
+        self._tray_cycle_act.setText(I.tr("menu.cycle"))
+        for m, act in self._tray_mode_acts.items():
+            act.setText(mode_menu_desc(m))
+        self._tray_lang_menu.setTitle(I.tr("menu.language"))
+        self._tray_lang_zh.setText(I.tr("menu.lang.zh"))
+        self._tray_lang_en.setText(I.tr("menu.lang.en"))
+        self._tray_lang_zh.setChecked(self._lang == "zh")
+        self._tray_lang_en.setChecked(self._lang == "en")
+        self._tray_top_act.setText(I.tr("menu.topmost"))
+        self._tray_ct_act.setText(I.tr("menu.click_through"))
+        self._tray_pause_act.setText(I.tr("menu.pause"))
+        self._tray_show_act.setText(I.tr("menu.show_hide"))
+        self._tray_quit_act.setText(I.tr("menu.quit"))
+
+        # Retranslate all 6 mode views
+        self._dock_view.retranslate_ui()
+        self._orbital_view.retranslate_ui()
+        self._drawer_view.retranslate_ui()
+        self._gauges_view.retranslate_ui()
+        self._hud_view.retranslate_ui()
+        self._island_view.retranslate_ui()
+
+        self._refresh_titlebar_chrome()
+        if self._last_snap is not None:
+            self._update_active_view(self._last_snap)
 
     # ------------------------------------------------------------------
     # System Tray Icon & Context Menu
@@ -386,14 +447,14 @@ class PerfMonitorWindow(QWidget):
         self._tray.activated.connect(self._on_tray_activated)
 
         menu = QMenu()
-        act_cycle = QAction("⇄ 循环切换 UI 模式 (Ctrl+Tab)", self)
-        act_cycle.triggered.connect(self.cycle_mode)
-        menu.addAction(act_cycle)
+        self._tray_cycle_act = QAction(I.tr("menu.cycle"), self)
+        self._tray_cycle_act.triggered.connect(self.cycle_mode)
+        menu.addAction(self._tray_cycle_act)
         menu.addSeparator()
 
         self._tray_mode_acts: dict[str, QAction] = {}
         for m in MODES:
-            a = QAction(MODE_MENU_DESCRIPTIONS[m], self)
+            a = QAction(mode_menu_desc(m), self)
             a.setCheckable(True)
             a.triggered.connect(lambda _=False, mode=m: (self.show_and_raise(), self.set_mode(mode)))
             menu.addAction(a)
@@ -401,32 +462,44 @@ class PerfMonitorWindow(QWidget):
 
         menu.addSeparator()
 
-        self._tray_top_act = QAction("窗口置顶 (Always on Top)", self)
+        self._tray_lang_menu = menu.addMenu(I.tr("menu.language"))
+        self._tray_lang_zh = QAction(I.tr("menu.lang.zh"), self)
+        self._tray_lang_zh.setCheckable(True)
+        self._tray_lang_zh.setChecked(self._lang == "zh")
+        self._tray_lang_zh.triggered.connect(lambda: self.set_language("zh"))
+        self._tray_lang_en = QAction(I.tr("menu.lang.en"), self)
+        self._tray_lang_en.setCheckable(True)
+        self._tray_lang_en.setChecked(self._lang == "en")
+        self._tray_lang_en.triggered.connect(lambda: self.set_language("en"))
+        self._tray_lang_menu.addAction(self._tray_lang_zh)
+        self._tray_lang_menu.addAction(self._tray_lang_en)
+
+        self._tray_top_act = QAction(I.tr("menu.topmost"), self)
         self._tray_top_act.setCheckable(True)
         self._tray_top_act.setChecked(self._topmost)
         self._tray_top_act.triggered.connect(self._toggle_topmost)
         menu.addAction(self._tray_top_act)
 
-        self._tray_ct_act = QAction("鼠标穿透 (Click-Through)", self)
+        self._tray_ct_act = QAction(I.tr("menu.click_through"), self)
         self._tray_ct_act.setCheckable(True)
         self._tray_ct_act.setChecked(False)
         self._tray_ct_act.triggered.connect(self._toggle_click_through)
         menu.addAction(self._tray_ct_act)
 
-        self._tray_pause_act = QAction("暂停采样", self)
+        self._tray_pause_act = QAction(I.tr("menu.pause"), self)
         self._tray_pause_act.setCheckable(True)
         self._tray_pause_act.triggered.connect(self._toggle_pause)
         menu.addAction(self._tray_pause_act)
 
         menu.addSeparator()
 
-        act_show = QAction("显示 / 隐藏窗口", self)
-        act_show.triggered.connect(self._toggle_visible)
-        menu.addAction(act_show)
+        self._tray_show_act = QAction(I.tr("menu.show_hide"), self)
+        self._tray_show_act.triggered.connect(self._toggle_visible)
+        menu.addAction(self._tray_show_act)
 
-        act_quit = QAction("退出 PerfLite", self)
-        act_quit.triggered.connect(self._quit_app)
-        menu.addAction(act_quit)
+        self._tray_quit_act = QAction(I.tr("menu.quit"), self)
+        self._tray_quit_act.triggered.connect(self._quit_app)
+        menu.addAction(self._tray_quit_act)
 
         self._tray.setContextMenu(menu)
         self._tray.show()
@@ -462,7 +535,7 @@ class PerfMonitorWindow(QWidget):
         sl_lay = QHBoxLayout(sl_holder)
         sl_lay.setContentsMargins(10, 6, 10, 6)
         sl_lay.setSpacing(8)
-        lbl = QLabel("背景透明度")
+        lbl = QLabel(I.tr("menu.opacity"))
         lbl.setStyleSheet(f"color:{T.SUBTEXT1}; font-size:11.5px;")
         slider = QSlider(Qt.Orientation.Horizontal)
         slider.setRange(65, 100)
@@ -486,33 +559,42 @@ class PerfMonitorWindow(QWidget):
         menu.addAction(wa)
         menu.addSeparator()
 
+        # Language submenu
+        lang_menu = menu.addMenu(I.tr("menu.language"))
+        for code, key in (("zh", "menu.lang.zh"), ("en", "menu.lang.en")):
+            la = QAction(I.tr(key), menu)
+            la.setCheckable(True)
+            la.setChecked(self._lang == code)
+            la.triggered.connect(lambda _=False, c=code: self.set_language(c))
+            lang_menu.addAction(la)
+
         # Refresh rate submenu
-        rate_menu = menu.addMenu("采样间隔")
-        for ms, label in ((500, "0.5 秒 (高频)"), (1000, "1.0 秒 (推荐)"), (2000, "2.0 秒 (省电)")):
-            a = QAction(label, menu)
+        rate_menu = menu.addMenu(I.tr("menu.rate"))
+        for ms, key in ((500, "menu.rate.500"), (1000, "menu.rate.1000"), (2000, "menu.rate.2000")):
+            a = QAction(I.tr(key), menu)
             a.setCheckable(True)
             a.setChecked(self._interval_ms == ms)
             a.triggered.connect(lambda _=False, v=ms: self._set_interval(v))
             rate_menu.addAction(a)
 
-        act_opaque = QAction("100% 纯硬件零透明 (极速防掉帧)", menu)
+        act_opaque = QAction(I.tr("menu.opaque"), menu)
         act_opaque.setCheckable(True)
         act_opaque.setChecked(self._alpha >= 0.995)
         act_opaque.triggered.connect(self._toggle_full_opaque)
         menu.addAction(act_opaque)
 
-        act_ct = QAction("鼠标穿透 (在托盘右键取消)", menu)
+        act_ct = QAction(I.tr("menu.click_through_hint"), menu)
         act_ct.setCheckable(True)
         act_ct.setChecked(self._click_through)
         act_ct.triggered.connect(self._toggle_click_through)
         menu.addAction(act_ct)
 
-        act_pause = QAction("恢复采样" if self._paused else "暂停采样", menu)
+        act_pause = QAction(I.tr("menu.resume") if self._paused else I.tr("menu.pause"), menu)
         act_pause.triggered.connect(self._toggle_pause)
         menu.addAction(act_pause)
 
         menu.addSeparator()
-        act_reset = QAction("重置窗口位置到右上角", menu)
+        act_reset = QAction(I.tr("menu.reset_pos"), menu)
         act_reset.triggered.connect(self._reset_position)
         menu.addAction(act_reset)
 
@@ -528,13 +610,13 @@ class PerfMonitorWindow(QWidget):
 
     def _target_width_for_mode(self) -> int:
         if self._mode == "hud":
-            return 724 if self._hud_view.is_horizontal() else 348
+            return 724 if self._hud_view.is_horizontal() else 356
         return {
             "dock": 486,
             "orbital": 848,
             "drawer": 816,
-            "gauges": 610,
-            "island": 416,
+            "gauges": 644,
+            "island": 438,
         }.get(self._mode, 486)
 
     def _refresh_titlebar_chrome(self) -> None:
@@ -547,13 +629,17 @@ class PerfMonitorWindow(QWidget):
         self._bat_badge.setVisible((not is_ultra_narrow) and (self._last_snap is None or self._last_snap.battery.present))
 
         # Narrow modes use sleek dropdown picker; wide modes show all 6 quick pills
+        tl = self._titlebar.layout()
+        if tl is not None:
+            tl.setSpacing(4 if is_compact else 6)
         self._mode_menu_btn.setVisible(is_compact)
-        self._mode_menu_btn.setText(f"{MODE_LABELS[self._mode]} ▾")
+        self._mode_menu_btn.setText(f"{mode_label(self._mode)} ▾")
+        self._mode_menu_btn.adjustSize()
         for m, btn in self._mode_btns.items():
             btn.setVisible(not is_compact)
             active = m == self._mode
-            btn.setText(MODE_LABELS[m] if active else MODE_SHORT_LABELS[m])
-            btn.setToolTip(MODE_MENU_DESCRIPTIONS[m])
+            btn.setText(mode_label(m) if active else MODE_SHORT_LABELS[m])
+            btn.setToolTip(mode_menu_desc(m))
             if active:
                 btn.setStyleSheet(
                     f"QPushButton {{ background:{T.rgba_str(T.PINK, 0.22)}; color:{T.PINK}; "
@@ -567,9 +653,10 @@ class PerfMonitorWindow(QWidget):
                     f"padding:0 7px; font-size:11px; }}"
                     f"QPushButton:hover {{ color:{T.TEXT}; background:{T.rgba_str(T.SURFACE0, 0.85)}; }}"
                 )
+            btn.adjustSize()
 
         self._dock_mini_btn.setVisible(self._mode == "dock")
-        self._dock_mini_btn.setText("展开" if self._dock_view.is_mini() else "微条")
+        self._dock_mini_btn.setText(I.tr("btn.expand") if self._dock_view.is_mini() else I.tr("btn.mini"))
 
     def _on_hud_layout_changed(self) -> None:
         prev_right = self.x() + self.width()
@@ -637,7 +724,7 @@ class PerfMonitorWindow(QWidget):
     def _toggle_dock_mini(self) -> None:
         new_mini = not self._dock_view.is_mini()
         self._dock_view.set_mini_mode(new_mini)
-        self._dock_mini_btn.setText("展开" if new_mini else "微条")
+        self._dock_mini_btn.setText(I.tr("btn.expand") if new_mini else I.tr("btn.mini"))
         self._save_config()
 
     def _toggle_collapse_current(self) -> None:
@@ -670,7 +757,7 @@ class PerfMonitorWindow(QWidget):
         self._paused = not self._paused
         self._worker.set_paused(self._paused)
         self._tray_pause_act.setChecked(self._paused)
-        self._title_lbl.setText("PerfLite (已暂停)" if self._paused else "PerfLite")
+        self._title_lbl.setText(I.tr("title.paused") if self._paused else "PerfLite")
 
     def _toggle_topmost(self) -> None:
         self._topmost = not self._topmost
@@ -685,8 +772,8 @@ class PerfMonitorWindow(QWidget):
         set_click_through(int(self.winId()), self._click_through)
         if self._click_through:
             self._tray.showMessage(
-                "PerfLite 已开启鼠标穿透",
-                "点击将穿透到桌面/游戏，如需恢复请在右下角托盘图标右键取消勾选。",
+                I.tr("notify.ct_title"),
+                I.tr("notify.ct_body"),
                 QSystemTrayIcon.MessageIcon.Information,
                 2600,
             )
@@ -848,7 +935,7 @@ class PerfMonitorWindow(QWidget):
         ct_s = f"{c_t:.0f}°C" if c_t is not None else "--"
         gt_s = f"{s.dgpu_temp_c:.0f}°C" if s.dgpu_temp_c is not None else "--"
         self._tray.setToolTip(
-            f"PerfLite ({MODE_LABELS[self._mode]})\n"
+            f"PerfLite ({mode_label(self._mode)})\n"
             f"CPU {s.cpu_total:.0f}% ({ct_s}) | GPU {s.dgpu_util:.0f}% ({gt_s})\n"
             f"RAM {s.ram_used_gb:.1f}/{s.ram_total_gb:.1f}G | NET ↓{T.format_net_rate(s.net_down_bps)}"
         )

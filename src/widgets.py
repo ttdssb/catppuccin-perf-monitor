@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import i18n as I
 from . import theme as T
 from .telemetry import ProcessMetric
 
@@ -380,7 +381,7 @@ class ProcessTableWidget(QWidget):
         hdr.setContentsMargins(0, 0, 0, 0)
         hdr.setSpacing(4)
 
-        self._title_lbl = QLabel("进程排行")
+        self._title_lbl = QLabel(I.tr("proc.title"))
         self._title_lbl.setStyleSheet(f"color:{T.TEXT}; font-weight:600; font-size:12px; border:none; background:transparent;")
         hdr.addWidget(self._title_lbl)
         hdr.addStretch(1)
@@ -404,11 +405,15 @@ class ProcessTableWidget(QWidget):
             l_pid.setFixedWidth(48)
             l_pid.setStyleSheet(col_style)
             col_row.addWidget(l_pid)
-        l_name = QLabel("进程名称")
-        l_name.setStyleSheet(col_style)
-        col_row.addWidget(l_name, 1)
-        for text, w in (("CPU%", 44), ("内存", 54), ("GPU%", 42), ("磁盘", 52)):
-            lbl = QLabel(text)
+        self._col_name = QLabel(I.tr("proc.col.name"))
+        self._col_name.setStyleSheet(col_style)
+        col_row.addWidget(self._col_name, 1)
+
+        self._col_cpu = QLabel("CPU%")
+        self._col_mem = QLabel(I.tr("proc.col.mem"))
+        self._col_gpu = QLabel("GPU%")
+        self._col_disk = QLabel(I.tr("proc.col.disk"))
+        for lbl, w in ((self._col_cpu, 44), (self._col_mem, 54), (self._col_gpu, 42), (self._col_disk, 52)):
             lbl.setFixedWidth(w)
             lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             lbl.setStyleSheet(col_style)
@@ -454,6 +459,11 @@ class ProcessTableWidget(QWidget):
 
     def set_title(self, text: str) -> None:
         self._title_lbl.setText(text)
+
+    def retranslate_ui(self) -> None:
+        self._col_name.setText(I.tr("proc.col.name"))
+        self._col_mem.setText(I.tr("proc.col.mem"))
+        self._col_disk.setText(I.tr("proc.col.disk"))
 
     def _on_click_sort(self, key: str) -> None:
         self.set_sort_by(key)
@@ -554,6 +564,7 @@ def make_pill_tile(title: str, value_color: str = T.TEXT) -> tuple[QFrame, QLabe
     v_lbl.setStyleSheet(f"color:{value_color}; font-size:12px; font-weight:600; border:none; background:transparent;")
     lay.addWidget(t_lbl)
     lay.addWidget(v_lbl)
+    box.title_label = t_lbl  # type: ignore[attr-defined]
     return box, v_lbl
 
 
@@ -697,13 +708,16 @@ class KittyCompanionWidget(QWidget):
         self._pet_ticks = 0
         self.setFixedSize(size, size)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip("点我摸摸小猫 (=^･ω･^=)")
+        self.setToolTip(I.tr("kitty.tip"))
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
 
         self._anim = QTimer(self)
         self._anim.setInterval(260)
         self._anim.timeout.connect(self._tick_anim)
         self._anim.start()
+
+    def retranslate_ui(self) -> None:
+        self.setToolTip(I.tr("kitty.tip"))
 
     def set_telemetry_mood(self, cpu_pct: float, gpu_pct: float, temp_c: float | None) -> None:
         if temp_c is not None and temp_c >= 82.0:

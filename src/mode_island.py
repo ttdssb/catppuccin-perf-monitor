@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import i18n as I
 from . import theme as T
 from .telemetry import TelemetrySnapshot
 from .widgets import (
@@ -57,7 +58,7 @@ class IslandModeWidget(QWidget):
         mid = QVBoxLayout()
         mid.setSpacing(3)
 
-        self._mood_line = QLabel("小猫正在巡逻系统状态…")
+        self._mood_line = QLabel(I.tr("isl.init"))
         self._mood_line.setStyleSheet(f"color:{T.PINK}; font-weight:700; font-size:11.5px; border:none; background:transparent;")
         mid.addWidget(self._mood_line)
 
@@ -87,7 +88,7 @@ class IslandModeWidget(QWidget):
         pl.addLayout(mid, 1)
 
         self._exp_btn = QPushButton("▴")
-        self._exp_btn.setToolTip("展开/收起灵动岛详情 (快捷键 M)")
+        self._exp_btn.setToolTip(I.tr("isl.tip_exp"))
         self._exp_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._exp_btn.setFixedSize(26, 26)
         self._exp_btn.setStyleSheet(
@@ -109,11 +110,11 @@ class IslandModeWidget(QWidget):
 
         # Dual waveform
         wh = QHBoxLayout()
-        wt = QLabel("核心活力曲线")
-        wt.setStyleSheet(f"color:{T.TEXT}; font-weight:600; font-size:11.5px; border:none; background:transparent;")
+        self._curve_title = QLabel(I.tr("isl.curve"))
+        self._curve_title.setStyleSheet(f"color:{T.TEXT}; font-weight:600; font-size:11.5px; border:none; background:transparent;")
         wl = QLabel(f"<span style='color:{T.PINK}'>━ CPU</span>  <span style='color:{T.MAUVE}'>━ GPU</span>")
         wl.setStyleSheet("font-size:11px; border:none; background:transparent;")
-        wh.addWidget(wt)
+        wh.addWidget(self._curve_title)
         wh.addStretch(1)
         wh.addWidget(wl)
         dl.addLayout(wh)
@@ -123,11 +124,11 @@ class IslandModeWidget(QWidget):
 
         # RAM & VRAM Stacked Bars
         ram_row = QHBoxLayout()
-        rl = QLabel("内存")
-        rl.setStyleSheet(f"color:{T.TEAL}; font-weight:600; font-size:11px; border:none; background:transparent;")
+        self._ram_lbl = QLabel(I.tr("isl.ram"))
+        self._ram_lbl.setStyleSheet(f"color:{T.TEAL}; font-weight:600; font-size:11px; border:none; background:transparent;")
         self._d_ram_txt = QLabel("-- / -- GB (--%)")
         self._d_ram_txt.setStyleSheet(f"color:{T.TEXT}; font-size:11px; border:none; background:transparent;")
-        ram_row.addWidget(rl)
+        ram_row.addWidget(self._ram_lbl)
         ram_row.addStretch(1)
         ram_row.addWidget(self._d_ram_txt)
         dl.addLayout(ram_row)
@@ -135,11 +136,11 @@ class IslandModeWidget(QWidget):
         dl.addWidget(self._d_ram_bar)
 
         vram_row = QHBoxLayout()
-        vl = QLabel("显存")
-        vl.setStyleSheet(f"color:{T.MAUVE}; font-weight:600; font-size:11px; border:none; background:transparent;")
+        self._vram_lbl = QLabel(I.tr("isl.vram"))
+        self._vram_lbl.setStyleSheet(f"color:{T.MAUVE}; font-weight:600; font-size:11px; border:none; background:transparent;")
         self._d_vram_txt = QLabel("-- / -- GB · --W")
         self._d_vram_txt.setStyleSheet(f"color:{T.TEXT}; font-size:11px; border:none; background:transparent;")
-        vram_row.addWidget(vl)
+        vram_row.addWidget(self._vram_lbl)
         vram_row.addStretch(1)
         vram_row.addWidget(self._d_vram_txt)
         dl.addLayout(vram_row)
@@ -157,9 +158,9 @@ class IslandModeWidget(QWidget):
         sep.setStyleSheet(f"background:{T.rgba_str(T.SURFACE2, 0.4)}; border:none;")
         dl.addWidget(sep)
 
-        pt = QLabel("最忙的 3 个小进程")
-        pt.setStyleSheet(f"color:{T.SUBTEXT0}; font-size:11px; border:none; background:transparent;")
-        dl.addWidget(pt)
+        self._top3_title = QLabel(I.tr("isl.top3"))
+        self._top3_title.setStyleSheet(f"color:{T.SUBTEXT0}; font-size:11px; border:none; background:transparent;")
+        dl.addWidget(self._top3_title)
 
         self._top3: list[QLabel] = []
         for idx in range(3):
@@ -172,15 +173,22 @@ class IslandModeWidget(QWidget):
 
         root.addWidget(self._detail)
 
+    def retranslate_ui(self) -> None:
+        self._kitty.retranslate_ui()
+        self._exp_btn.setToolTip(I.tr("isl.tip_exp"))
+        self._curve_title.setText(I.tr("isl.curve"))
+        self._ram_lbl.setText(I.tr("isl.ram"))
+        self._vram_lbl.setText(I.tr("isl.vram"))
+        self._top3_title.setText(I.tr("isl.top3"))
+        if self._last_snap is not None:
+            self.update_snapshot(self._last_snap)
+        else:
+            self._mood_line.setText(I.tr("isl.init"))
+
     def _on_petted(self) -> None:
         self._pet_count += 1
-        msgs = (
-            "喵呜~ 谢谢摸头 ♥",
-            "呼噜呼噜… 运行顺滑 ♥",
-            "贴贴！状态一切正常 ♥",
-            f"已经摸了 {self._pet_count} 次啦 ♥",
-        )
-        self._mood_line.setText(msgs[self._pet_count % len(msgs)])
+        idx = self._pet_count % 4
+        self._mood_line.setText(I.tr(f"isl.pet.{idx}", n=self._pet_count))
 
     def is_expanded(self) -> bool:
         return self._expanded
@@ -208,15 +216,15 @@ class IslandModeWidget(QWidget):
         # Dynamic witty status text (don't overwrite right after a pet click)
         if self._kitty._pet_ticks == 0:
             if s.cpu_temp_c is not None and s.cpu_temp_c >= 82:
-                self._mood_line.setText(f"有点烫啦 ({c_t}) · 注意散热哦!")
+                self._mood_line.setText(I.tr("isl.mood.hot", temp=c_t))
             elif s.dgpu_util >= 70:
-                self._mood_line.setText(f"显卡火力全开 ({s.dgpu_util:.0f}%) · 冲鸭!")
+                self._mood_line.setText(I.tr("isl.mood.gpu", pct=s.dgpu_util))
             elif s.cpu_total >= 65:
-                self._mood_line.setText(f"核心狂奔中 ({s.cpu_total:.0f}%) · 努力干活!")
+                self._mood_line.setText(I.tr("isl.mood.cpu", pct=s.cpu_total))
             elif s.cpu_total < 18 and s.dgpu_util < 20:
-                self._mood_line.setText(f"惬意摸鱼中 · 核心凉爽 {c_t}")
+                self._mood_line.setText(I.tr("isl.mood.idle", temp=c_t))
             else:
-                self._mood_line.setText(f"轻快运转中 · {s.p_ghz:.1f} GHz")
+                self._mood_line.setText(I.tr("isl.mood.active", ghz=s.p_ghz))
 
         self._p_cpu.setText(
             f"<span style='color:{T.PINK}'>CPU</span> <b>{s.cpu_total:.0f}%</b> "
@@ -248,7 +256,7 @@ class IslandModeWidget(QWidget):
         pwr_s = f"{s.dgpu_power_w:.0f}W" if s.dgpu_power_w is not None else "--W"
         self._d_vram_txt.setText(
             f"{s.dgpu_vram_used_gb:.2f} / {s.dgpu_vram_total_gb:.0f} GB · {pwr_s}"
-            if s.dgpu_available else f"共享 {s.igpu_shared_gb:.2f} GB"
+            if s.dgpu_available else I.tr("isl.shared", gb=s.igpu_shared_gb)
         )
         self._d_vram_bar.set_gradient(v_frac, T.MAUVE, T.PINK)
 

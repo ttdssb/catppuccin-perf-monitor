@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import i18n as I
 from . import theme as T
 from .telemetry import TelemetrySnapshot
 from .widgets import (
@@ -70,7 +71,7 @@ class OrbitalModeWidget(QWidget):
         meta_col.addWidget(self._sub_lbl)
         hl.addLayout(meta_col, 1)
 
-        self._crt_btn = make_chip_button("CRT 扫描线: 开", active=True)
+        self._crt_btn = make_chip_button(I.tr("orb.crt_on"), active=True)
         self._crt_btn.clicked.connect(self._toggle_crt)
         hl.addWidget(self._crt_btn)
 
@@ -244,10 +245,14 @@ class OrbitalModeWidget(QWidget):
         self._scanlines.setGeometry(self.rect())
         self._scanlines.raise_()
 
+    def retranslate_ui(self) -> None:
+        self._crt_btn.setText(I.tr("orb.crt_on") if self._crt_on else I.tr("orb.crt_off"))
+        self._proc_table.retranslate_ui()
+
     def _toggle_crt(self) -> None:
         self._crt_on = not self._crt_on
         self._scanlines.set_scanlines_enabled(self._crt_on)
-        self._crt_btn.setText("CRT 扫描线: 开" if self._crt_on else "CRT 扫描线: 关")
+        self._crt_btn.setText(I.tr("orb.crt_on") if self._crt_on else I.tr("orb.crt_off"))
         set_chip_button_active(self._crt_btn, self._crt_on)
 
     def set_sort_by(self, key: str) -> None:
